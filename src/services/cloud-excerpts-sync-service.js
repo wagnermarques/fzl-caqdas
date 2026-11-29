@@ -222,17 +222,21 @@ async function runPersonalCloudSync({ interactive = false, push = true } = {}) {
   const user = authService.getCurrentUser?.() || null
   const excerpts = researchStorage.exportExcerpts()
   const grafo = researchStorage.exportExcerptGraph()
-  const documents = researchStorage.getDocuments()
+  const documents = researchStorage.getAllDocuments()
+  const projects = researchStorage.getProjects()
   const hasMeaningfulLocalData =
     excerpts.excerpts.length > 0 ||
     (excerpts.deleted || []).length > 0 ||
     grafo.relations.length > 0 ||
     Object.keys(grafo.nodes || {}).length > 0 ||
-    documents.length > 0
+    documents.length > 0 ||
+    projects.some((p) => (p.filterTags || []).length > 0)
 
   if (push && (applied.found || hasMeaningfulLocalData)) {
     const files = buildProjectSnapshotFiles({
       project: researchStorage.getProject() || {},
+      projects,
+      activeProjectId: researchStorage.getActiveProjectId(),
       documents,
       excerpts,
       grafo,

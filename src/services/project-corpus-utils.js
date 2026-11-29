@@ -46,18 +46,18 @@ export function normalizeTagList(tags) {
  * Normaliza um registro de projeto garantindo campos padrão e `filterTags` válidas.
  */
 export function normalizeProjectRecord(raw = {}, fallbackIndex = 0) {
-  const now = new Date().toISOString()
   const createdDate =
     typeof raw?.createdDate === 'string' && raw.createdDate.trim()
       ? raw.createdDate.trim()
-      : now.slice(0, 10)
+      : new Date().toISOString().slice(0, 10)
   return {
     id: String(raw?.id || (fallbackIndex === 0 ? DEFAULT_PROJECT_ID : `proj-${fallbackIndex + 1}`)),
     name: String(raw?.name || '').trim() || DEFAULT_PROJECT_NAME,
     description: String(raw?.description || ''),
     author: String(raw?.author || ''),
     createdDate,
-    updatedAt: typeof raw?.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : now,
+    // Registros legados ou iniciais sem timestamp não devem sobrescrever edições reais de outro aparelho.
+    updatedAt: typeof raw?.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : '1970-01-01T00:00:00.000Z',
     filterTags: normalizeTagList(raw?.filterTags),
     filterMode: raw?.filterMode === 'all' ? 'all' : 'any'
   }

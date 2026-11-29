@@ -1064,6 +1064,7 @@ class ResearchStorageService {
     if (changed) {
       this._ensureProjectsModel(this._data)
       this._saveData(this._data)
+      window.dispatchEvent(new CustomEvent('caqdas-project-changed', { detail: this._data.project }))
     }
     return changed
   }

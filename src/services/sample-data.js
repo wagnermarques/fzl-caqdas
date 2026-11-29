@@ -6,6 +6,7 @@ export const INITIAL_RESEARCH_DATA = {
     name: 'Meu Projeto de Pesquisa',
     description: '',
     createdDate: new Date().toISOString().slice(0, 10),
+    updatedAt: '1970-01-01T00:00:00.000Z',
     author: '',
     filterTags: [],
     filterMode: 'any'
@@ -16,6 +17,7 @@ export const INITIAL_RESEARCH_DATA = {
       name: 'Meu Projeto de Pesquisa',
       description: '',
       createdDate: new Date().toISOString().slice(0, 10),
+      updatedAt: '1970-01-01T00:00:00.000Z',
       author: '',
       filterTags: [],
       filterMode: 'any'
