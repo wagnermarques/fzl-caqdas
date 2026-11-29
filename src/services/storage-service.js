@@ -9,6 +9,15 @@ import {
 } from './excerpt-graph-utils.js'
 import { mergeRemoteDocuments, mergeRemoteCodes } from './corpus-sync-utils.js'
 import { DEFAULT_NOTEBOOK_NAME, sanitizeNotebookName } from './notebook-utils.js'
+import {
+  DEFAULT_PROJECT_ID,
+  normalizeTagList,
+  tagKey,
+  normalizeProjectRecord,
+  filterDocumentsForProject,
+  collectAllTags,
+  mergeRemoteProjects
+} from './project-corpus-utils.js'
 
 export { GRAPH_SCHEMA, DEFAULT_NOTEBOOK_NAME }
 
@@ -266,7 +275,7 @@ class ResearchStorageService {
    * @returns {Promise<{ cancelled: boolean, pending: boolean, error?: string }>}
    */
   async deleteDocument(docId) {
-    const doc = this.getDocuments().find((d) => d.id === docId)
+    const doc = this.getAllDocuments().find((d) => d.id === docId)
     if (!doc) return { cancelled: true, pending: false }
 
     await corpusFiles.whenLoaded()
@@ -285,7 +294,7 @@ class ResearchStorageService {
 
     this._revokeUrl(docId)
     this._binaryFiles.delete(docId)
-    this._data.documents = this.getDocuments().filter((d) => d.id !== docId)
+    this._data.documents = this.getAllDocuments().filter((d) => d.id !== docId)
     this._saveData(this._data)
     return { cancelled: false, pending, error }
   }
@@ -412,13 +421,30 @@ class ResearchStorageService {
             userData.setItem(STORAGE_KEY, JSON.stringify(parsed))
           }
         }
+        this._ensureProjectsModel(parsed)
         return parsed
       } catch (e) {
         console.error('Error parsing stored research data:', e)
       }
     }
-    this._saveData(INITIAL_RESEARCH_DATA)
-    return JSON.parse(JSON.stringify(INITIAL_RESEARCH_DATA))
+    const fresh = JSON.parse(JSON.stringify(INITIAL_RESEARCH_DATA))
+    this._ensureProjectsModel(fresh)
+    this._saveData(fresh)
+    return fresh
+  }
+
+  _ensureProjectsModel(data) {
+    if (!data || typeof data !== 'object') return
+    if (!Array.isArray(data.projects) || data.projects.length === 0) {
+      data.projects = [normalizeProjectRecord(data.project || { id: DEFAULT_PROJECT_ID }, 0)]
+    } else {
+      data.projects = data.projects.map((p, i) => normalizeProjectRecord(p, i))
+    }
+    const activeExists = data.projects.some((p) => p.id === data.activeProjectId)
+    if (!activeExists) {
+      data.activeProjectId = data.projects[0].id
+    }
+    data.project = data.projects.find((p) => p.id === data.activeProjectId) || data.projects[0]
   }
 
   /**
@@ -595,8 +621,93 @@ class ResearchStorageService {
     return doc
   }
 
+  getProjects() {
+    this._ensureProjectsModel(this._data)
+    return this._data.projects
+  }
+
+  getActiveProjectId() {
+    this._ensureProjectsModel(this._data)
+    return this._data.activeProjectId
+  }
+
   getProject() {
+    this._ensureProjectsModel(this._data)
     return this._data.project
+  }
+
+  setActiveProject(projectId) {
+    this._ensureProjectsModel(this._data)
+    const target = this._data.projects.find((p) => p.id === projectId)
+    if (!target) return null
+    this._data.activeProjectId = target.id
+    this._data.project = target
+    this._saveData(this._data)
+    window.dispatchEvent(new CustomEvent('caqdas-project-changed', { detail: target }))
+    return target
+  }
+
+  createProject({ name, description = '', author = '', filterTags = [], filterMode = 'any', activate = true } = {}) {
+    this._ensureProjectsModel(this._data)
+    const project = normalizeProjectRecord({
+      id: newRandomId('proj'),
+      name: String(name || '').trim() || `Projeto ${this._data.projects.length + 1}`,
+      description,
+      author,
+      createdDate: new Date().toISOString().slice(0, 10),
+      updatedAt: new Date().toISOString(),
+      filterTags,
+      filterMode
+    })
+    this._data.projects.push(project)
+    if (activate) {
+      this._data.activeProjectId = project.id
+      this._data.project = project
+    }
+    this._saveData(this._data)
+    window.dispatchEvent(new CustomEvent('caqdas-project-changed', { detail: this._data.project }))
+    return project
+  }
+
+  updateProject(projectId, updates = {}) {
+    this._ensureProjectsModel(this._data)
+    const idx = this._data.projects.findIndex((p) => p.id === projectId)
+    if (idx < 0) return null
+    const current = this._data.projects[idx]
+    const next = normalizeProjectRecord(
+      {
+        ...current,
+        ...updates,
+        id: current.id,
+        createdDate: current.createdDate,
+        updatedAt: new Date().toISOString()
+      },
+      idx
+    )
+    this._data.projects[idx] = next
+    if (this._data.activeProjectId === next.id) {
+      this._data.project = next
+    }
+    this._saveData(this._data)
+    window.dispatchEvent(new CustomEvent('caqdas-project-changed', { detail: this._data.project }))
+    return next
+  }
+
+  deleteProject(projectId) {
+    this._ensureProjectsModel(this._data)
+    if (this._data.projects.length <= 1) {
+      return { ok: false, reason: 'last-project' }
+    }
+    const idx = this._data.projects.findIndex((p) => p.id === projectId)
+    if (idx < 0) return { ok: false, reason: 'not-found' }
+    this._data.projects.splice(idx, 1)
+    if (this._data.activeProjectId === projectId) {
+      this._data.activeProjectId = this._data.projects[0].id
+      this._data.project = this._data.projects[0]
+    }
+    this._saveData(this._data)
+    window.dispatchEvent(new CustomEvent('caqdas-project-changed', { detail: this._data.project }))
+    return { ok: true, activeProject: this._data.project }
   }
 
   getCategories() {
@@ -607,8 +718,77 @@ class ResearchStorageService {
     return this._data.codes || []
   }
 
-  getDocuments() {
+  /** Todos os documentos do repositório do usuário (sem filtro de projeto). */
+  getAllDocuments() {
     return this._data.documents || []
+  }
+
+  /**
+   * Documentos visíveis para o projeto ativo (filtrados pelas `filterTags` do projeto).
+   * Se o projeto não tiver nenhuma tag configurada, retorna lista vazia.
+   */
+  getDocuments({ ignoreProjectFilter = false } = {}) {
+    const all = this.getAllDocuments()
+    if (ignoreProjectFilter) return all
+    return filterDocumentsForProject(all, this.getProject())
+  }
+
+  getAllTags() {
+    return collectAllTags(this.getAllDocuments(), this.getProjects())
+  }
+
+  updateDocumentTags(docId, tags) {
+    const doc = this.getAllDocuments().find((d) => d.id === docId)
+    if (!doc) return null
+    doc.tags = normalizeTagList(tags)
+    doc.tagsUpdatedAt = new Date().toISOString()
+    this._saveData(this._data)
+    return doc
+  }
+
+  addTagsToDocuments(docIds, tags) {
+    const toAdd = normalizeTagList(tags)
+    if (!toAdd.length) return 0
+    const idSet = new Set(Array.isArray(docIds) ? docIds : [docIds])
+    const now = new Date().toISOString()
+    let updated = 0
+    for (const doc of this.getAllDocuments()) {
+      if (!idSet.has(doc.id)) continue
+      const next = normalizeTagList([...(Array.isArray(doc.tags) ? doc.tags : []), ...toAdd])
+      const prevKeys = new Set((doc.tags || []).map(tagKey))
+      const changed = next.length !== prevKeys.size || next.some((t) => !prevKeys.has(tagKey(t)))
+      if (changed) {
+        doc.tags = next
+        doc.tagsUpdatedAt = now
+        updated++
+      }
+    }
+    if (updated > 0) this._saveData(this._data)
+    return updated
+  }
+
+  removeTagFromDocument(docId, tag) {
+    const doc = this.getAllDocuments().find((d) => d.id === docId)
+    if (!doc) return null
+    const targetKey = tagKey(tag)
+    doc.tags = (Array.isArray(doc.tags) ? doc.tags : []).filter((t) => tagKey(t) !== targetKey)
+    doc.tagsUpdatedAt = new Date().toISOString()
+    this._saveData(this._data)
+    return doc
+  }
+
+  /**
+   * Inclui um documento no corpus do projeto ativo adicionando as tags necessárias do projeto.
+   */
+  includeDocumentInActiveProject(docId) {
+    const project = this.getProject()
+    const filterTags = normalizeTagList(project?.filterTags)
+    if (!filterTags.length) {
+      return { ok: false, reason: 'no-project-tags' }
+    }
+    const tagsToAdd = project.filterMode === 'all' ? filterTags : [filterTags[0]]
+    const updated = this.addTagsToDocuments([docId], tagsToAdd)
+    return { ok: true, addedTags: tagsToAdd, updated }
   }
 
   getMemos() {
@@ -786,18 +966,20 @@ class ResearchStorageService {
       .sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity) || a.createdAt.localeCompare(b.createdAt))
   }
 
-  /** Todos os trechos do projeto, com o documento de origem. */
-  getAllExcerpts() {
-    return this.getDocuments().flatMap((doc) => (doc.quotations || []).map((q) => normalizeExcerpt(q, doc)))
+  /** Todos os trechos do projeto ativo (ou de todo o repositório se `ignoreProjectFilter = true`). */
+  getAllExcerpts({ ignoreProjectFilter = false } = {}) {
+    return this.getDocuments({ ignoreProjectFilter }).flatMap((doc) =>
+      (doc.quotations || []).map((q) => normalizeExcerpt(q, doc))
+    )
   }
 
   /**
-   * JSON versionado com os trechos do projeto (para baixar ou enviar ao GitHub).
+   * JSON versionado com os trechos do repositório (para baixar ou enviar ao GitHub).
    * Inclui os documentos de origem e os códigos referenciados, para o arquivo se explicar sozinho.
    */
   exportExcerpts() {
-    const docs = this.getDocuments()
-    const excerpts = this.getAllExcerpts()
+    const docs = this.getAllDocuments()
+    const excerpts = this.getAllExcerpts({ ignoreProjectFilter: true })
     const usedDocs = new Set(excerpts.map((e) => e.docId))
     const usedCodes = new Set(excerpts.map((e) => e.codeId).filter(Boolean))
     const project = this.getProject() || {}
@@ -837,23 +1019,50 @@ class ResearchStorageService {
     }
   }
 
-  importProjectMeta(remoteProject) {
-    if (!remoteProject || typeof remoteProject !== 'object') return false
-    const current = this._data.project || {}
+  importProjectMeta(remoteProject, remoteProjects = null, remoteActiveProjectId = null) {
+    this._ensureProjectsModel(this._data)
     let changed = false
-    if (
-      remoteProject.name &&
-      (!current.name || current.name === 'Meu Projeto de Pesquisa')
-    ) {
-      current.name = String(remoteProject.name)
-      changed = true
+
+    if (Array.isArray(remoteProjects) && remoteProjects.length > 0) {
+      const merged = mergeRemoteProjects(this._data.projects, remoteProjects)
+      if (merged.added > 0 || merged.updated > 0) {
+        this._data.projects = merged.projects
+        changed = true
+      }
+      if (remoteActiveProjectId && this._data.projects.some((p) => p.id === remoteActiveProjectId)) {
+        // Só adota o projeto ativo remoto se localmente só existir o projeto padrão vazio
+        if (
+          this._data.projects.length === 1 ||
+          (this._data.activeProjectId === DEFAULT_PROJECT_ID &&
+            (this._data.project?.filterTags || []).length === 0)
+        ) {
+          this._data.activeProjectId = remoteActiveProjectId
+          changed = true
+        }
+      }
     }
-    if (remoteProject.description && !current.description) {
-      current.description = String(remoteProject.description)
-      changed = true
+
+    if (remoteProject && typeof remoteProject === 'object') {
+      const current = this._data.project || {}
+      if (
+        remoteProject.name &&
+        (!current.name || current.name === 'Meu Projeto de Pesquisa')
+      ) {
+        current.name = String(remoteProject.name)
+        changed = true
+      }
+      if (remoteProject.description && !current.description) {
+        current.description = String(remoteProject.description)
+        changed = true
+      }
+      if (Array.isArray(remoteProject.filterTags) && (!Array.isArray(current.filterTags) || current.filterTags.length === 0)) {
+        current.filterTags = normalizeTagList(remoteProject.filterTags)
+        changed = true
+      }
     }
+
     if (changed) {
-      this._data.project = current
+      this._ensureProjectsModel(this._data)
       this._saveData(this._data)
     }
     return changed
@@ -864,7 +1073,7 @@ class ResearchStorageService {
    * para que o corpus e suas marcações fiquem disponíveis imediatamente ao entrar em outro dispositivo.
    */
   importRemoteDocuments(remoteDocsList) {
-    const res = mergeRemoteDocuments(this.getDocuments(), remoteDocsList, {
+    const res = mergeRemoteDocuments(this.getAllDocuments(), remoteDocsList, {
       formatFolder: (f) => this.formatPersistenceFolder(f)
     })
     if (res.added > 0 || res.updated > 0) {
@@ -892,7 +1101,7 @@ class ResearchStorageService {
       this._data.codes = mergedCodes.codes
     }
 
-    const docs = this.getDocuments()
+    const docs = this.getAllDocuments()
     const sourceTitles = new Map((payload.documents || []).map((d) => [d.id, d.title]))
     const sourceRemoteIds = new Map((payload.documents || []).map((d) => [d.id, d.remote?.fileId || '']))
     const result = { added: 0, updated: 0, removed: 0, skipped: 0, codesAdded: mergedCodes.added }

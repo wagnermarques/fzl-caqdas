@@ -29,6 +29,7 @@ const hasValidStoredMsId = /^[0-9a-f-]{8,}$/i.test(storedMicrosoftId)
 
 // Import Views
 import './views/caqdas-home-view.js'
+import './views/caqdas-projects-view.js'
 import './views/caqdas-sources-view.js'
 import './views/caqdas-coding-view.js'
 import './views/caqdas-graph-view.js'
@@ -88,6 +89,12 @@ createAppShell({
   },
   home: () => html`<caqdas-home-view></caqdas-home-view>`,
   routes: [
+    {
+      name: 'projetos',
+      title: 'Projetos & Filtros de Corpus',
+      match: pattern('/projetos'),
+      render: () => html`<caqdas-projects-view></caqdas-projects-view>`
+    },
     {
       name: 'fontes',
       match: pattern('/fontes'),
@@ -168,6 +175,7 @@ createAppShell({
         label: 'Corpus & Materiais',
         items: [
           { label: 'Visão Geral (Dashboard)', href: '#/', icon: 'dashboard' },
+          { label: 'Projetos & Filtros de Corpus', href: '#/projetos', icon: 'workspaces' },
           { label: 'Fontes & Documentos', href: '#/fontes', icon: 'folder_open' }
         ]
       },

@@ -78,6 +78,18 @@ export function mergeRemoteDocuments(localDocs, remoteDocsList, { formatFolder }
       if (ext && !existing.extension) patch.extension = ext
       if (raw.mimeType && !existing.mimeType) patch.mimeType = String(raw.mimeType)
       if (raw.legislation && !existing.legislation) patch.legislation = raw.legislation
+      if (Array.isArray(raw.tags)) {
+        const remoteTs = typeof raw.tagsUpdatedAt === 'string' ? raw.tagsUpdatedAt : ''
+        const localTs = typeof existing.tagsUpdatedAt === 'string' ? existing.tagsUpdatedAt : ''
+        const localEmpty = !Array.isArray(existing.tags) || existing.tags.length === 0
+        if (
+          (remoteTs && (!localTs || remoteTs > localTs)) ||
+          (!localTs && localEmpty && raw.tags.length > 0)
+        ) {
+          patch.tags = [...raw.tags]
+          if (remoteTs) patch.tagsUpdatedAt = remoteTs
+        }
+      }
 
       if (Object.keys(patch).length > 0) {
         docs[idx] = { ...existing, ...patch }
@@ -147,7 +159,15 @@ export function stableSnapshotJson(json) {
  * Monta os quatro arquivos canônicos do projeto (`projeto`, `documentos`, `trechos`, `grafo`)
  * para sincronização em nuvem (GitHub, Google Drive ou OneDrive).
  */
-export function buildProjectSnapshotFiles({ project = {}, documents = [], excerpts = {}, grafo = {}, author = null } = {}) {
+export function buildProjectSnapshotFiles({
+  project = {},
+  projects = null,
+  activeProjectId = null,
+  documents = [],
+  excerpts = {},
+  grafo = {},
+  author = null
+} = {}) {
   const now = new Date().toISOString()
   const savedBy = author ? { name: author.name || '', app: 'caqdas' } : { app: 'caqdas' }
   const serializedDocs = (Array.isArray(documents) ? documents : []).map((d) => ({
@@ -158,6 +178,8 @@ export function buildProjectSnapshotFiles({ project = {}, documents = [], excerp
     mimeType: d.mimeType || '',
     participant: d.participant || '',
     folder: d.folder || '',
+    tags: Array.isArray(d.tags) ? d.tags : [],
+    ...(d.tagsUpdatedAt ? { tagsUpdatedAt: d.tagsUpdatedAt } : {}),
     excerptCount: (d.quotations || []).length,
     ...(d.legislation ? { legislation: d.legislation } : {}),
     ...(d.googleDriveFileId
@@ -180,8 +202,12 @@ export function buildProjectSnapshotFiles({ project = {}, documents = [], excerp
         id: project.id || '',
         name: project.name || '',
         description: project.description || '',
-        createdDate: project.createdDate || ''
+        createdDate: project.createdDate || '',
+        filterTags: Array.isArray(project.filterTags) ? project.filterTags : [],
+        filterMode: project.filterMode === 'all' ? 'all' : 'any'
       },
+      ...(Array.isArray(projects) ? { projects } : {}),
+      ...(activeProjectId ? { activeProjectId } : {}),
       files: { documentos: 'documentos.json', trechos: 'trechos.json', grafo: 'grafo.json' }
     },
     documentos: { schema: DOCUMENTS_SCHEMA, savedAt: now, documents: serializedDocs },
@@ -211,8 +237,12 @@ export function applyRemoteProjectSnapshot({
     throw new Error(`${labelPrefix}grafo.json não está no formato ${graphSchema}.`)
   }
 
-  if (remoteProjeto?.project) {
-    storage.importProjectMeta(remoteProjeto.project)
+  if (remoteProjeto?.project || Array.isArray(remoteProjeto?.projects)) {
+    storage.importProjectMeta(
+      remoteProjeto.project || null,
+      remoteProjeto.projects || null,
+      remoteProjeto.activeProjectId || null
+    )
   }
 
   const docsList = [

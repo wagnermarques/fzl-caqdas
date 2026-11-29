@@ -2,6 +2,7 @@ import { openForReading } from '../services/reading-intent.js'
 import { pdfTextExtractor } from '../services/pdf-text.js'
 import { LitElement, html, css } from 'lit'
 import { researchStorage, getPersistenceProviderLabel } from '../services/storage-service.js'
+import { documentMatchesProject, tagKey } from '../services/project-corpus-utils.js'
 import { triggerBackgroundPull } from '../services/background-sync-service.js'
 import { authService } from 'fzl-fund-appshell--lit'
 import { CaqdasPersonalCloudDocsController } from '../controllers/caqdas-controllers.js'
@@ -303,11 +304,134 @@ export class CaqdasSourcesView extends LitElement {
       flex-wrap: wrap;
       gap: 8px;
     }
+
+    .scope-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      margin-bottom: 14px;
+      font-size: 0.86rem;
+    }
+
+    .scope-pills {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    .scope-btn {
+      font: inherit;
+      font-size: 0.82rem;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      color: #334155;
+      cursor: pointer;
+    }
+
+    .scope-btn.active {
+      background: #006a6a;
+      border-color: #006a6a;
+      color: #fff;
+    }
+
+    .tag-manager-box {
+      margin-top: 18px;
+      border: 1px solid #cbd5e1;
+      border-radius: 12px;
+      padding: 14px 16px;
+      background: #f8fafc;
+    }
+
+    .tag-doc-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 12px;
+      max-height: 420px;
+      overflow-y: auto;
+    }
+
+    .tag-doc-row {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .tag-doc-row.in-project {
+      border-left: 4px solid #006a6a;
+    }
+
+    .tag-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 0.76rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #e0f2fe;
+      color: #0369a1;
+      border: 1px solid #bae6fd;
+      font-weight: 500;
+    }
+
+    .tag-chip.matching {
+      background: #ccfbf1;
+      color: #0f766e;
+      border-color: #99f6e4;
+      font-weight: 600;
+    }
+
+    .tag-chip button {
+      border: none;
+      background: transparent;
+      cursor: pointer;
+      color: inherit;
+      font-weight: 700;
+      padding: 0 2px;
+      line-height: 1;
+    }
+
+    .tag-mini-btn {
+      font: inherit;
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 8px;
+      border: 1px solid #006a6a;
+      background: #fff;
+      color: #006a6a;
+      cursor: pointer;
+    }
+
+    .tag-mini-btn.filled {
+      background: #006a6a;
+      color: #fff;
+    }
   `
 
   static properties = {
     activeTab: { state: true },
     documents: { state: true },
+    allDocuments: { state: true },
+    projectDocuments: { state: true },
+    showAllRepositoryDocs: { state: true },
+    tagFilterQuery: { state: true },
+    tagDraftByDoc: { state: true },
+    tagStatusMessage: { state: true },
     currentUser: { state: true },
     cloudConfig: { state: true },
     currentFolder: { state: true },
@@ -329,6 +453,12 @@ export class CaqdasSourcesView extends LitElement {
     super()
     this.activeTab = 'manager'
     this.documents = []
+    this.allDocuments = []
+    this.projectDocuments = []
+    this.showAllRepositoryDocs = false
+    this.tagFilterQuery = ''
+    this.tagDraftByDoc = {}
+    this.tagStatusMessage = ''
     this.currentUser = null
     this.cloudConfig = researchStorage.getCloudSyncConfig()
     this.cloudController = new CaqdasPersonalCloudDocsController(this)
@@ -444,6 +574,7 @@ export class CaqdasSourcesView extends LitElement {
     }
 
     window.addEventListener('caqdas-data-changed', this._onDataChanged)
+    window.addEventListener('caqdas-project-changed', this._onDataChanged)
     window.addEventListener('caqdas-cloud-sync-changed', this._onCloudChanged)
     window.addEventListener('hashchange', this._onHashChange)
   }
@@ -453,17 +584,47 @@ export class CaqdasSourcesView extends LitElement {
     this.pendingCaptures.forEach((p) => p.previewUrl && URL.revokeObjectURL(p.previewUrl))
     if (this._unsubAuth) this._unsubAuth()
     window.removeEventListener('caqdas-data-changed', this._onDataChanged)
+    window.removeEventListener('caqdas-project-changed', this._onDataChanged)
     window.removeEventListener('caqdas-cloud-sync-changed', this._onCloudChanged)
     window.removeEventListener('hashchange', this._onHashChange)
   }
 
   _loadDocs() {
-    this.documents = researchStorage.getDocuments()
+    this.allDocuments = researchStorage.getAllDocuments()
+    this.projectDocuments = researchStorage.getDocuments()
+    this.documents = this.showAllRepositoryDocs ? this.allDocuments : this.projectDocuments
     if (this.selectedDocForReading) {
-      this.selectedDocForReading = this.documents.find((d) => d.id === this.selectedDocForReading.id) || null
+      this.selectedDocForReading = this.allDocuments.find((d) => d.id === this.selectedDocForReading.id) || null
     }
     this.requestUpdate()
     this.updateComplete.then(() => this._refreshFileManager())
+  }
+
+  _toggleRepositoryScope(showAll) {
+    this.showAllRepositoryDocs = Boolean(showAll)
+    this._loadDocs()
+  }
+
+  _addTagToDoc(docId, rawTag) {
+    const clean = String(rawTag ?? this.tagDraftByDoc[docId] ?? '').trim()
+    if (!clean) return
+    researchStorage.addTagsToDocuments([docId], [clean])
+    this.tagDraftByDoc = { ...this.tagDraftByDoc, [docId]: '' }
+    this.tagStatusMessage = `Tag "${clean}" associada ao documento.`
+  }
+
+  _removeTagFromDoc(docId, tag) {
+    researchStorage.removeTagFromDocument(docId, tag)
+  }
+
+  _includeDocInActiveProject(docId) {
+    const project = researchStorage.getProject()
+    const res = researchStorage.includeDocumentInActiveProject(docId)
+    if (!res.ok) {
+      this.tagStatusMessage = `⚠️ O projeto "${project?.name}" ainda não possui tags configuradas. Configure em Projetos & Filtros.`
+      return
+    }
+    this.tagStatusMessage = `✓ Tag(s) ${res.addedTags.map((t) => `#${t}`).join(', ')} adicionada(s) para incluir o texto em "${project?.name}".`
   }
 
   _isCloudActive() {
@@ -596,7 +757,7 @@ export class CaqdasSourcesView extends LitElement {
     const activeProvider = researchStorage.getEffectivePersistenceProvider(this.currentUser)
     let addedCount = 0
     for (const d of docs) {
-      const existing = this.documents.find((existingDoc) => existingDoc.id === d.id || existingDoc.title === d.name)
+      const existing = this.allDocuments.find((existingDoc) => existingDoc.id === d.id || existingDoc.title === d.name)
       const remoteUrl = d.externalViewerUrl || d.googleDocsUrl || undefined
       const isUploadedRemote = d.uploadStatus === 'uploaded' && Boolean(remoteUrl)
       if (existing) {
@@ -1023,7 +1184,7 @@ export class CaqdasSourcesView extends LitElement {
     // Apaga em todas as fontes: nuvem (lixeira do Drive/OneDrive) e navegador.
     const result = await researchStorage.deleteDocument(file.id)
     if (result.cancelled) return
-    this.documents = researchStorage.getDocuments()
+    this._loadDocs()
     if (result.pending) {
       alert(
         `"${file.name}" saiu do corpus, mas não foi possível removê-lo da nuvem agora` +
@@ -1059,6 +1220,152 @@ export class CaqdasSourcesView extends LitElement {
     this.newContent = ''
     this.activeTab = 'manager'
     alert('Documento cadastrado localmente com sucesso!')
+  }
+
+  _renderDocumentTagsManager() {
+    const activeProject = researchStorage.getProject()
+    const projectKeys = new Set((activeProject?.filterTags || []).map(tagKey).filter(Boolean))
+    const allTags = researchStorage.getAllTags()
+    const q = String(this.tagFilterQuery || '').trim().toLowerCase()
+    const baseList = this.showAllRepositoryDocs ? this.allDocuments : this.projectDocuments
+    const docs = baseList.filter((d) => {
+      if (!q) return true
+      const title = String(d.title || '').toLowerCase()
+      const tagsText = (d.tags || []).join(' ').toLowerCase()
+      return title.includes(q) || tagsText.includes(q)
+    })
+
+    return html`
+      <div class="tag-manager-box">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <div>
+            <strong style="color: #0f172a;">🏷️ Tags dos Textos &amp; Inclusão no Projeto</strong>
+            <div style="font-size: 0.8rem; color: #475569; margin-top: 2px;">
+              Associe tags aos textos para incluí-los em um ou mais projetos.
+              ${!this.showAllRepositoryDocs && this.allDocuments.length > this.projectDocuments.length
+                ? html`
+                    Há <strong>${this.allDocuments.length - this.projectDocuments.length}</strong> texto(s) fora deste projeto —
+                    <button
+                      type="button"
+                      class="tag-mini-btn"
+                      @click=${() => this._toggleRepositoryScope(true)}
+                    >
+                      Ver todos os textos disponíveis
+                    </button>
+                  `
+                : ''}
+            </div>
+          </div>
+          <input
+            type="search"
+            placeholder="Filtrar por título ou tag..."
+            style="font: inherit; font-size: 0.84rem; padding: 6px 10px; border-radius: 8px; border: 1px solid #cbd5e1; min-width: 220px;"
+            .value=${this.tagFilterQuery}
+            @input=${(e) => {
+              this.tagFilterQuery = e.target.value
+            }}
+          />
+        </div>
+
+        ${this.tagStatusMessage
+          ? html`<div style="margin-top: 8px; font-size: 0.82rem; color: #0f766e; font-weight: 500;">${this.tagStatusMessage}</div>`
+          : ''}
+
+        ${docs.length === 0
+          ? html`
+              <div style="margin-top: 12px; font-size: 0.85rem; color: #64748b;">
+                Nenhum documento nesta visualização.
+                ${!this.showAllRepositoryDocs && this.allDocuments.length > 0
+                  ? html`Clique em <strong>Todos os textos disponíveis (${this.allDocuments.length})</strong> acima para visualizar e taguear seus textos.`
+                  : ''}
+              </div>
+            `
+          : html`
+              <div class="tag-doc-list">
+                ${docs.map((doc) => {
+                  const inProject = documentMatchesProject(doc, activeProject)
+                  const docTags = Array.isArray(doc.tags) ? doc.tags : []
+                  const docKeys = new Set(docTags.map(tagKey))
+                  const quickSuggestions = allTags.filter((t) => !docKeys.has(tagKey(t))).slice(0, 6)
+                  return html`
+                    <div class="tag-doc-row ${inProject ? 'in-project' : ''}">
+                      <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <div style="font-weight: 600; font-size: 0.9rem; color: #0f172a;">
+                          ${doc.title || doc.id}
+                          <span style="font-size: 0.74rem; font-weight: 600; margin-left: 6px; padding: 2px 7px; border-radius: 999px; ${inProject ? 'background: #dcfce7; color: #166534;' : 'background: #f1f5f9; color: #64748b;'}">
+                            ${inProject ? `Em "${activeProject?.name}"` : 'Fora do projeto ativo'}
+                          </span>
+                        </div>
+                        ${!inProject && (activeProject?.filterTags || []).length > 0
+                          ? html`
+                              <button
+                                type="button"
+                                class="tag-mini-btn filled"
+                                @click=${() => this._includeDocInActiveProject(doc.id)}
+                              >
+                                + Incluir em "${activeProject?.name}"
+                              </button>
+                            `
+                          : ''}
+                      </div>
+
+                      <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                        ${docTags.length === 0
+                          ? html`<span style="font-size: 0.78rem; color: #94a3b8;">Sem tags</span>`
+                          : docTags.map(
+                              (tag) => html`
+                                <span class="tag-chip ${projectKeys.has(tagKey(tag)) ? 'matching' : ''}">
+                                  #${tag}
+                                  <button type="button" title="Remover tag" @click=${() => this._removeTagFromDoc(doc.id, tag)}>×</button>
+                                </span>
+                              `
+                            )}
+
+                        <input
+                          type="text"
+                          placeholder="+ nova tag"
+                          style="font: inherit; font-size: 0.78rem; padding: 3px 8px; border-radius: 8px; border: 1px solid #cbd5e1; width: 120px;"
+                          .value=${this.tagDraftByDoc[doc.id] || ''}
+                          @input=${(e) => {
+                            this.tagDraftByDoc = { ...this.tagDraftByDoc, [doc.id]: e.target.value }
+                          }}
+                          @keydown=${(e) => {
+                            if (e.key === 'Enter' || e.key === ',') {
+                              e.preventDefault()
+                              this._addTagToDoc(doc.id)
+                            }
+                          }}
+                        />
+                        <button type="button" class="tag-mini-btn" @click=${() => this._addTagToDoc(doc.id)}>
+                          Adicionar
+                        </button>
+                      </div>
+
+                      ${quickSuggestions.length > 0
+                        ? html`
+                            <div style="display: flex; flex-wrap: wrap; gap: 5px; align-items: center;">
+                              <span style="font-size: 0.73rem; color: #64748b;">Sugestões:</span>
+                              ${quickSuggestions.map(
+                                (s) => html`
+                                  <button
+                                    type="button"
+                                    style="font: inherit; font-size: 0.73rem; padding: 1px 7px; border-radius: 999px; border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; cursor: pointer;"
+                                    @click=${() => this._addTagToDoc(doc.id, s)}
+                                  >
+                                    + #${s}
+                                  </button>
+                                `
+                              )}
+                            </div>
+                          `
+                        : ''}
+                    </div>
+                  `
+                })}
+              </div>
+            `}
+      </div>
+    `
   }
 
   render() {
@@ -1101,7 +1408,9 @@ export class CaqdasSourcesView extends LitElement {
         </div>
 
         <div style="font-size: 0.9rem; color: #555;">
-          Total no Corpus: <strong>${this.documents.length}</strong> documentos cadastrados | Pasta inicial de persistência:
+          Projeto ativo (<strong>${researchStorage.getProject()?.name || 'Projeto'}</strong>):
+          <strong>${this.projectDocuments.length}</strong> visíveis de
+          <strong>${this.allDocuments.length}</strong> disponíveis no repositório | Pasta inicial:
           <code>/${homeDirName}</code>
         </div>
       </div>
@@ -1194,6 +1503,28 @@ export class CaqdasSourcesView extends LitElement {
                   `
                 : ''}
 
+              <div class="scope-bar">
+                <div class="scope-pills">
+                  <button
+                    type="button"
+                    class="scope-btn ${!this.showAllRepositoryDocs ? 'active' : ''}"
+                    @click=${() => this._toggleRepositoryScope(false)}
+                  >
+                    Projeto ativo (${this.projectDocuments.length})
+                  </button>
+                  <button
+                    type="button"
+                    class="scope-btn ${this.showAllRepositoryDocs ? 'active' : ''}"
+                    @click=${() => this._toggleRepositoryScope(true)}
+                  >
+                    Todos os textos disponíveis (${this.allDocuments.length})
+                  </button>
+                </div>
+                <a href="#/projetos" style="font-weight: 600; color: #006a6a; text-decoration: none;">
+                  Configurar tags do projeto "${researchStorage.getProject()?.name || 'Projeto'}" →
+                </a>
+              </div>
+
               <caqdas-notebook-sync-panel compact></caqdas-notebook-sync-panel>
 
               <fzl-file-manager
@@ -1223,6 +1554,8 @@ export class CaqdasSourcesView extends LitElement {
                   else window.location.hash = '#/codificacao'
                 }}
               ></fzl-file-manager>
+
+              ${this._renderDocumentTagsManager()}
 
               ${this.selectedDocForReading
                 ? html`

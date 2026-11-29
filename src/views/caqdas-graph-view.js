@@ -13,6 +13,7 @@ import {
   computeAutoLayout,
   computeEdgePath
 } from '../services/excerpt-graph-utils.js'
+import { findHiddenGraphDocsForProject } from '../services/project-corpus-utils.js'
 import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
 import '@material/web/icon/icon.js'
@@ -600,6 +601,7 @@ export class CaqdasGraphView extends LitElement {
       this._githubConfigured = isGithubConfigured()
     }
     window.addEventListener('caqdas-data-changed', this._onDataChanged)
+    window.addEventListener('caqdas-project-changed', this._onDataChanged)
     window.addEventListener('caqdas-github-changed', this._onGithubChanged)
     this._unsubUserData = userData.subscribe(() => {
       this._loadData()
@@ -611,6 +613,7 @@ export class CaqdasGraphView extends LitElement {
   disconnectedCallback() {
     super.disconnectedCallback()
     window.removeEventListener('caqdas-data-changed', this._onDataChanged)
+    window.removeEventListener('caqdas-project-changed', this._onDataChanged)
     window.removeEventListener('caqdas-github-changed', this._onGithubChanged)
     this._unsubUserData?.()
   }
@@ -1404,6 +1407,12 @@ export class CaqdasGraphView extends LitElement {
 
   render() {
     const { excerpts, filteredExcerpts, visibleRelations, codeMap, docMap } = this._filteredData()
+    const activeProject = researchStorage.getProject()
+    const hiddenGraphInfo = findHiddenGraphDocsForProject({
+      allDocuments: researchStorage.getAllDocuments(),
+      visibleDocuments: this.documents,
+      graph: this.graph
+    })
     const posMap = this._resolvedPositions(excerpts)
     const githubCfg = getGithubConfig()
     const vw = Math.round(VIEW_W / this.zoom)
@@ -1453,6 +1462,53 @@ export class CaqdasGraphView extends LitElement {
           Consultar esse trecho da teoria de Bardin →
         </a>
       </div>
+
+      ${hiddenGraphInfo.hiddenDocs.length > 0
+        ? html`
+            <div style="margin: 12px 0; padding: 12px 14px; border-radius: 12px; border: 1px solid #f59e0b; background: #fffbeb; color: #78350f; font-size: 0.86rem;">
+              <div style="font-weight: 700; margin-bottom: 6px;">
+                ⚠️ Há ${hiddenGraphInfo.hiddenExcerptsCount} marcação(ões)
+                ${hiddenGraphInfo.affectedRelationsCount > 0
+                  ? `e ${hiddenGraphInfo.affectedRelationsCount} relação(ões) do grafo`
+                  : ''}
+                em ${hiddenGraphInfo.hiddenDocs.length} documento(s) fora do corpus do projeto
+                "<strong>${activeProject?.name || 'Projeto ativo'}</strong>":
+              </div>
+              <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+                ${hiddenGraphInfo.hiddenDocs.map((hd) => {
+                  const hasProjTags = (activeProject?.filterTags || []).length > 0
+                  return hasProjTags
+                    ? html`
+                        <button
+                          type="button"
+                          class="btn small"
+                          style="background: #fff; border-color: #d97706; color: #92400e;"
+                          @click=${() => {
+                            const res = researchStorage.includeDocumentInActiveProject(hd.id)
+                            if (res.ok) this._loadData()
+                          }}
+                        >
+                          <md-icon>add_circle</md-icon>
+                          Incluir "${hd.title}" (${hd.excerptsCount}) no projeto
+                        </button>
+                      `
+                    : html`
+                        <span style="padding: 4px 8px; border-radius: 6px; background: #fef3c7;">
+                          ${hd.title} (${hd.excerptsCount} marcações)
+                        </span>
+                      `
+                })}
+                ${(activeProject?.filterTags || []).length === 0
+                  ? html`
+                      <a href="#/projetos" style="font-weight: 700; color: #92400e;">
+                        Configure ao menos uma tag no projeto para incluir textos →
+                      </a>
+                    `
+                  : ''}
+              </div>
+            </div>
+          `
+        : nothing}
 
       ${this.githubSyncStatus
         ? html`

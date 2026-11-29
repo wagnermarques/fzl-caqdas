@@ -6,8 +6,22 @@ export const INITIAL_RESEARCH_DATA = {
     name: 'Meu Projeto de Pesquisa',
     description: '',
     createdDate: new Date().toISOString().slice(0, 10),
-    author: ''
+    author: '',
+    filterTags: [],
+    filterMode: 'any'
   },
+  projects: [
+    {
+      id: 'proj-default',
+      name: 'Meu Projeto de Pesquisa',
+      description: '',
+      createdDate: new Date().toISOString().slice(0, 10),
+      author: '',
+      filterTags: [],
+      filterMode: 'any'
+    }
+  ],
+  activeProjectId: 'proj-default',
   categories: [],
   codes: [],
   documents: [],

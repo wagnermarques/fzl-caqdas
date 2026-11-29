@@ -118,6 +118,9 @@ export class CaqdasCloudStatusDrawerWidget extends LitElement {
     currentUser: { state: true },
     cloudConfig: { state: true },
     documents: { state: true },
+    totalDocuments: { state: true },
+    projects: { state: true },
+    activeProjectId: { state: true },
     bgSync: { state: true }
   }
 
@@ -126,6 +129,9 @@ export class CaqdasCloudStatusDrawerWidget extends LitElement {
     this.currentUser = authService.getCurrentUser?.() || null
     this.cloudConfig = researchStorage.getCloudSyncConfig()
     this.documents = researchStorage.getDocuments()
+    this.totalDocuments = researchStorage.getAllDocuments().length
+    this.projects = researchStorage.getProjects()
+    this.activeProjectId = researchStorage.getActiveProjectId()
     this.bgSync = getBackgroundSyncState()
     this.cloudController = new CaqdasPersonalCloudDocsController(this)
   }
@@ -135,6 +141,9 @@ export class CaqdasCloudStatusDrawerWidget extends LitElement {
     this.currentUser = authService.getCurrentUser?.() || null
     this.cloudConfig = researchStorage.getCloudSyncConfig()
     this.documents = researchStorage.getDocuments()
+    this.totalDocuments = researchStorage.getAllDocuments().length
+    this.projects = researchStorage.getProjects()
+    this.activeProjectId = researchStorage.getActiveProjectId()
     this.bgSync = getBackgroundSyncState()
 
     this._unsubAuth = authService.subscribe((user) => {
@@ -150,6 +159,9 @@ export class CaqdasCloudStatusDrawerWidget extends LitElement {
 
     this._onDataChanged = () => {
       this.documents = researchStorage.getDocuments()
+      this.totalDocuments = researchStorage.getAllDocuments().length
+      this.projects = researchStorage.getProjects()
+      this.activeProjectId = researchStorage.getActiveProjectId()
     }
 
     this._onBgSyncChanged = (e) => {
@@ -248,6 +260,30 @@ export class CaqdasCloudStatusDrawerWidget extends LitElement {
           <md-icon slot="icon">tune</md-icon>
           Configurar Persistência &amp; Nuvem
         </md-outlined-button>
+
+        <div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 10px; background: #fff; border: 1px solid #cbd5e1;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 0.78rem; color: #334155;">
+            <strong>Projeto ativo</strong>
+            <span>${this.documents.length} de ${this.totalDocuments} textos</span>
+          </div>
+          <select
+            aria-label="Selecionar projeto ativo"
+            style="font: inherit; font-size: 0.82rem; padding: 5px 8px; border-radius: 6px; border: 1px solid #cbd5e1; background: #f8fafc; color: #0f172a;"
+            .value=${this.activeProjectId}
+            @change=${(e) => researchStorage.setActiveProject(e.target.value)}
+          >
+            ${(this.projects || []).map(
+              (p) => html`<option value=${p.id} ?selected=${p.id === this.activeProjectId}>${p.name}</option>`
+            )}
+          </select>
+          <a
+            href="#/projetos"
+            style="font-size: 0.78rem; color: #006a6a; font-weight: 600; text-decoration: none;"
+            @click=${() => this._closeDrawer()}
+          >
+            Gerenciar projetos &amp; tags →
+          </a>
+        </div>
 
         ${this._renderBgSyncStatus()}
       </div>

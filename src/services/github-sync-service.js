@@ -177,7 +177,9 @@ function buildFiles(author) {
   const project = researchStorage.getProject() || {}
   const snapshot = buildProjectSnapshotFiles({
     project,
-    documents: researchStorage.getDocuments(),
+    projects: researchStorage.getProjects(),
+    activeProjectId: researchStorage.getActiveProjectId(),
+    documents: researchStorage.getAllDocuments(),
     excerpts: researchStorage.exportExcerpts(),
     grafo: researchStorage.exportExcerptGraph(),
     author
