@@ -3,7 +3,7 @@ import { pdfTextExtractor } from '../services/pdf-text.js'
 import { LitElement, html, css } from 'lit'
 import { researchStorage, getPersistenceProviderLabel } from '../services/storage-service.js'
 import { documentMatchesProject, tagKey } from '../services/project-corpus-utils.js'
-import { triggerBackgroundPull } from '../services/background-sync-service.js'
+import { triggerBackgroundPull, syncAllConfiguredTargets } from '../services/background-sync-service.js'
 import { authService } from 'fzl-fund-appshell--lit'
 import { CaqdasPersonalCloudDocsController } from '../controllers/caqdas-controllers.js'
 import '@material/web/button/filled-button.js'
@@ -432,6 +432,7 @@ export class CaqdasSourcesView extends LitElement {
     tagFilterQuery: { state: true },
     tagDraftByDoc: { state: true },
     tagStatusMessage: { state: true },
+    _tagSyncBusy: { state: true },
     currentUser: { state: true },
     cloudConfig: { state: true },
     currentFolder: { state: true },
@@ -459,6 +460,7 @@ export class CaqdasSourcesView extends LitElement {
     this.tagFilterQuery = ''
     this.tagDraftByDoc = {}
     this.tagStatusMessage = ''
+    this._tagSyncBusy = false
     this.currentUser = null
     this.cloudConfig = researchStorage.getCloudSyncConfig()
     this.cloudController = new CaqdasPersonalCloudDocsController(this)
@@ -625,6 +627,18 @@ export class CaqdasSourcesView extends LitElement {
       return
     }
     this.tagStatusMessage = `✓ Tag(s) ${res.addedTags.map((t) => `#${t}`).join(', ')} adicionada(s) para incluir o texto em "${project?.name}".`
+  }
+
+  async _syncDocumentTags() {
+    if (this._tagSyncBusy) return
+    this._tagSyncBusy = true
+    this.tagStatusMessage = '🔄 Sincronizando tags e projetos…'
+    try {
+      const res = await syncAllConfiguredTargets({ interactive: true })
+      this.tagStatusMessage = res.message
+    } finally {
+      this._tagSyncBusy = false
+    }
   }
 
   _isCloudActive() {
@@ -1256,15 +1270,27 @@ export class CaqdasSourcesView extends LitElement {
                 : ''}
             </div>
           </div>
-          <input
-            type="search"
-            placeholder="Filtrar por título ou tag..."
-            style="font: inherit; font-size: 0.84rem; padding: 6px 10px; border-radius: 8px; border: 1px solid #cbd5e1; min-width: 220px;"
-            .value=${this.tagFilterQuery}
-            @input=${(e) => {
-              this.tagFilterQuery = e.target.value
-            }}
-          />
+          <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+            <input
+              type="search"
+              placeholder="Filtrar por título ou tag..."
+              style="font: inherit; font-size: 0.84rem; padding: 6px 10px; border-radius: 8px; border: 1px solid #cbd5e1; min-width: 200px;"
+              .value=${this.tagFilterQuery}
+              @input=${(e) => {
+                this.tagFilterQuery = e.target.value
+              }}
+            />
+            <button
+              type="button"
+              class="tag-mini-btn filled"
+              style="display: inline-flex; align-items: center; gap: 5px; padding: 6px 12px;"
+              ?disabled=${this._tagSyncBusy}
+              @click=${() => void this._syncDocumentTags()}
+            >
+              <md-icon style="font-size: 16px;">sync</md-icon>
+              ${this._tagSyncBusy ? 'Sincronizando…' : 'Sincronizar'}
+            </button>
+          </div>
         </div>
 
         ${this.tagStatusMessage

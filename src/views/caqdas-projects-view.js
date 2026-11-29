@@ -1,5 +1,6 @@
 import { LitElement, html, css } from 'lit'
 import { researchStorage } from '../services/storage-service.js'
+import { syncAllConfiguredTargets } from '../services/background-sync-service.js'
 import {
   normalizeTagList,
   tagKey,
@@ -293,7 +294,8 @@ export class CaqdasProjectsView extends LitElement {
     formFilterMode: { state: true },
     tagDraft: { state: true },
     statusMessage: { state: true },
-    statusTone: { state: true }
+    statusTone: { state: true },
+    syncBusy: { state: true }
   }
 
   constructor() {
@@ -310,6 +312,7 @@ export class CaqdasProjectsView extends LitElement {
     this.tagDraft = ''
     this.statusMessage = ''
     this.statusTone = 'ok'
+    this.syncBusy = false
   }
 
   connectedCallback() {
@@ -376,7 +379,7 @@ export class CaqdasProjectsView extends LitElement {
     }
   }
 
-  _saveForm(e) {
+  async _saveForm(e) {
     e.preventDefault()
     const name = this.formName.trim()
     if (!name) {
@@ -384,6 +387,7 @@ export class CaqdasProjectsView extends LitElement {
       this.statusMessage = 'Informe um nome para o projeto.'
       return
     }
+    let label = ''
     if (this.editingId === '__new__') {
       const created = researchStorage.createProject({
         name,
@@ -393,8 +397,7 @@ export class CaqdasProjectsView extends LitElement {
         activate: true
       })
       this.editingId = created.id
-      this.statusTone = 'ok'
-      this.statusMessage = `Projeto "${created.name}" criado e ativado.`
+      label = `Projeto "${created.name}" criado e ativado.`
     } else {
       const updated = researchStorage.updateProject(this.editingId, {
         name,
@@ -403,9 +406,19 @@ export class CaqdasProjectsView extends LitElement {
         filterMode: this.formFilterMode
       })
       if (updated) {
-        this.statusTone = 'ok'
-        this.statusMessage = `Projeto "${updated.name}" atualizado.`
+        label = `Projeto "${updated.name}" atualizado.`
       }
+    }
+
+    this.syncBusy = true
+    this.statusTone = 'ok'
+    this.statusMessage = `${label} Sincronizando JSON…`
+    try {
+      const syncRes = await syncAllConfiguredTargets({ interactive: true })
+      this.statusTone = syncRes.errors?.length && !syncRes.targets?.length ? 'warn' : 'ok'
+      this.statusMessage = `${label} ${syncRes.message}`
+    } finally {
+      this.syncBusy = false
     }
   }
 
@@ -653,9 +666,13 @@ export class CaqdasProjectsView extends LitElement {
             : ''}
 
           <div style="display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap;">
-            <md-filled-button type="submit">
-              <md-icon slot="icon">save</md-icon>
-              ${this.editingId === '__new__' ? 'Criar e Ativar Projeto' : 'Salvar Alterações'}
+            <md-filled-button type="submit" ?disabled=${this.syncBusy}>
+              <md-icon slot="icon">sync</md-icon>
+              ${this.syncBusy
+                ? 'Sincronizando…'
+                : this.editingId === '__new__'
+                  ? 'Criar e Sincronizar'
+                  : 'Sincronizar'}
             </md-filled-button>
             ${this.editingId !== '__new__' && this.editingId !== this.activeProjectId
               ? html`

@@ -1,6 +1,6 @@
 import { authService } from 'fzl-fund-appshell--lit'
 import { userData } from './user-data-service.js'
-import { getGithubConfig, isGithubConfigured, pullFromGithub } from './github-sync-service.js'
+import { getGithubConfig, isGithubConfigured, pullFromGithub, syncWithGithub } from './github-sync-service.js'
 import { isPersonalCloudSyncReady, syncWithPersonalCloud } from './cloud-excerpts-sync-service.js'
 
 const AUTO_COOLDOWN_MS = 60_000
@@ -32,6 +32,94 @@ function emitState(patch) {
 
 export function getBackgroundSyncState() {
   return { ...bgState }
+}
+
+/**
+ * Executa sincronização completa (pull + push dos JSONs: projeto, documentos/tags, trechos e grafo)
+ * em todos os destinos configurados (Google Drive/OneDrive e/ou GitHub).
+ */
+export async function syncAllConfiguredTargets({ interactive = true } = {}) {
+  await userData.whenReady()
+  const scope = userData.scope
+  const cloudReady = isPersonalCloudSyncReady()
+  const ghReady = isGithubConfigured()
+
+  if (!cloudReady && !ghReady) {
+    return {
+      ok: true,
+      localOnly: true,
+      targets: [],
+      errors: [],
+      message: 'Salvo localmente (nenhuma nuvem ou GitHub configurado).'
+    }
+  }
+
+  emitState({
+    state: 'syncing',
+    message: 'Sincronizando projeto, tags e marcações…',
+    error: '',
+    scope
+  })
+
+  const user = authService.getCurrentUser?.() || null
+  const targets = []
+  const errors = []
+
+  isPulling = true
+  try {
+    const tasks = []
+    if (cloudReady) {
+      tasks.push(
+        syncWithPersonalCloud({ interactive, push: true })
+          .then((res) => {
+            if (res?.skipped) {
+              if (res.reason === 'sem-token') {
+                errors.push('Autorize o Google Drive/OneDrive para enviar à nuvem.')
+              }
+              return null
+            }
+            targets.push(res?.provider === 'onedrive' ? 'OneDrive' : 'Google Drive')
+            return res
+          })
+          .catch((err) => {
+            errors.push(err?.message || String(err))
+            return null
+          })
+      )
+    }
+    if (ghReady) {
+      tasks.push(
+        syncWithGithub(user ? { name: user.name || '' } : undefined)
+          .then((res) => {
+            targets.push('GitHub')
+            return res
+          })
+          .catch((err) => {
+            errors.push(err?.message || String(err))
+            return null
+          })
+      )
+    }
+
+    await Promise.all(tasks)
+
+    const ok = targets.length > 0 && errors.length === 0
+    const msg = targets.length
+      ? `Sincronizado com ${targets.join(' + ')}${errors.length ? ` (avisos: ${errors.join(' | ')})` : ''}.`
+      : `Não foi possível sincronizar: ${errors.join(' | ')}`
+
+    emitState({
+      state: targets.length ? 'synced' : 'error',
+      message: msg,
+      lastPullAt: targets.length ? new Date().toISOString() : bgState.lastPullAt,
+      error: errors.join(' | '),
+      scope
+    })
+
+    return { ok, localOnly: false, targets, errors, message: msg }
+  } finally {
+    isPulling = false
+  }
 }
 
 function currentGithubSignature() {
