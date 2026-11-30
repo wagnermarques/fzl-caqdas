@@ -1024,18 +1024,18 @@ class ResearchStorageService {
     let changed = false
 
     if (Array.isArray(remoteProjects) && remoteProjects.length > 0) {
+      const localCountBefore = this._data.projects.length
+      const localActiveEmpty =
+        this._data.activeProjectId === DEFAULT_PROJECT_ID &&
+        (this._data.project?.filterTags || []).length === 0
       const merged = mergeRemoteProjects(this._data.projects, remoteProjects)
       if (merged.added > 0 || merged.updated > 0) {
         this._data.projects = merged.projects
         changed = true
       }
       if (remoteActiveProjectId && this._data.projects.some((p) => p.id === remoteActiveProjectId)) {
-        // Só adota o projeto ativo remoto se localmente só existir o projeto padrão vazio
-        if (
-          this._data.projects.length === 1 ||
-          (this._data.activeProjectId === DEFAULT_PROJECT_ID &&
-            (this._data.project?.filterTags || []).length === 0)
-        ) {
+        // Adota o projeto ativo remoto se localmente só havia 1 projeto ou o projeto padrão vazio
+        if (localCountBefore <= 1 || localActiveEmpty) {
           this._data.activeProjectId = remoteActiveProjectId
           changed = true
         }
