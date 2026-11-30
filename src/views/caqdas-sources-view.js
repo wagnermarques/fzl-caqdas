@@ -432,6 +432,7 @@ export class CaqdasSourcesView extends LitElement {
     tagFilterQuery: { state: true },
     tagDraftByDoc: { state: true },
     tagStatusMessage: { state: true },
+    _tagSyncNeedsGithub: { state: true },
     _tagSyncBusy: { state: true },
     currentUser: { state: true },
     cloudConfig: { state: true },
@@ -460,6 +461,7 @@ export class CaqdasSourcesView extends LitElement {
     this.tagFilterQuery = ''
     this.tagDraftByDoc = {}
     this.tagStatusMessage = ''
+    this._tagSyncNeedsGithub = false
     this._tagSyncBusy = false
     this.currentUser = null
     this.cloudConfig = researchStorage.getCloudSyncConfig()
@@ -632,9 +634,11 @@ export class CaqdasSourcesView extends LitElement {
   async _syncDocumentTags() {
     if (this._tagSyncBusy) return
     this._tagSyncBusy = true
-    this.tagStatusMessage = '🔄 Sincronizando tags e projetos…'
+    this._tagSyncNeedsGithub = false
+    this.tagStatusMessage = '🔄 Sincronizando tags e projetos no GitHub…'
     try {
-      const res = await syncAllConfiguredTargets({ interactive: true })
+      const res = await syncAllConfiguredTargets()
+      this._tagSyncNeedsGithub = Boolean(res.unconfigured)
       this.tagStatusMessage = res.message
     } finally {
       this._tagSyncBusy = false
@@ -662,8 +666,8 @@ export class CaqdasSourcesView extends LitElement {
         return
       }
       const added = researchStorage.importCloudFiles(result.files, result.provider)
-      // Traz também marcações, códigos e grafo salvos em .caqdas-dados/ na mesma conta da nuvem.
-      void triggerBackgroundPull({ force: true, interactive, reason: 'sources-cloud-pull' })
+      // Traz também projetos, tags, marcações e grafo do repositório privado do GitHub (se configurado).
+      void triggerBackgroundPull({ force: true, reason: 'sources-cloud-pull' })
       const label = getPersistenceProviderLabel(result.provider)
       this.cloudPullStatus =
         added > 0
@@ -1294,7 +1298,18 @@ export class CaqdasSourcesView extends LitElement {
         </div>
 
         ${this.tagStatusMessage
-          ? html`<div style="margin-top: 8px; font-size: 0.82rem; color: #0f766e; font-weight: 500;">${this.tagStatusMessage}</div>`
+          ? html`
+              <div style="margin-top: 8px; font-size: 0.82rem; color: ${this._tagSyncNeedsGithub ? '#92400e' : '#0f766e'}; font-weight: 500;">
+                ${this.tagStatusMessage}
+                ${this._tagSyncNeedsGithub
+                  ? html`
+                      <a href="#/config/persistencia" style="color: #006a6a; font-weight: 700; margin-left: 6px;">
+                        Configurar GitHub →
+                      </a>
+                    `
+                  : ''}
+              </div>
+            `
           : ''}
 
         ${docs.length === 0

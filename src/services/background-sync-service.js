@@ -1,10 +1,8 @@
 import { authService } from 'fzl-fund-appshell--lit'
 import { userData } from './user-data-service.js'
 import { getGithubConfig, isGithubConfigured, pullFromGithub, syncWithGithub } from './github-sync-service.js'
-import { isPersonalCloudSyncReady, syncWithPersonalCloud } from './cloud-excerpts-sync-service.js'
 
 const AUTO_COOLDOWN_MS = 60_000
-const CLOUD_PUSH_DEBOUNCE_MS = 2_000
 
 let bgState = {
   state: 'idle',
@@ -21,7 +19,6 @@ let lastAttemptAt = 0
 let lastKnownScope = ''
 let lastGithubSignature = ''
 let isPulling = false
-let dataPushTimer = null
 
 function emitState(patch) {
   bgState = { ...bgState, ...patch }
@@ -36,87 +33,82 @@ export function getBackgroundSyncState() {
 
 /**
  * Executa sincronização completa (pull + push dos JSONs: projeto, documentos/tags, trechos e grafo)
- * em todos os destinos configurados (Google Drive/OneDrive e/ou GitHub).
+ * exclusivamente no repositório privado do GitHub configurado pelo usuário.
+ * Google Drive e OneDrive armazenam apenas os arquivos do corpus.
  */
-export async function syncAllConfiguredTargets({ interactive = true } = {}) {
+export async function syncAllConfiguredTargets() {
   await userData.whenReady()
   const scope = userData.scope
-  const cloudReady = isPersonalCloudSyncReady()
-  const ghReady = isGithubConfigured()
+  const cfg = getGithubConfig()
 
-  if (!cloudReady && !ghReady) {
+  if (!isGithubConfigured(cfg)) {
+    const msg =
+      'Dados salvos localmente. Configure o repositório privado do GitHub em Persistência & Sincronização para sincronizar projetos, tags e marcações entre aparelhos.'
+    emitState({
+      state: 'unconfigured',
+      message: msg,
+      error: '',
+      scope
+    })
     return {
-      ok: true,
+      ok: false,
+      unconfigured: true,
       localOnly: true,
       targets: [],
       errors: [],
-      message: 'Salvo localmente (nenhuma nuvem ou GitHub configurado).'
+      message: msg
     }
   }
 
   emitState({
     state: 'syncing',
-    message: 'Sincronizando projeto, tags e marcações…',
+    message: `Sincronizando projeto, tags e marcações com ${cfg.repo}…`,
     error: '',
     scope
   })
 
   const user = authService.getCurrentUser?.() || null
-  const targets = []
-  const errors = []
 
   isPulling = true
   try {
-    const tasks = []
-    if (cloudReady) {
-      tasks.push(
-        syncWithPersonalCloud({ interactive, push: true })
-          .then((res) => {
-            if (res?.skipped) {
-              if (res.reason === 'sem-token') {
-                errors.push('Autorize o Google Drive/OneDrive para enviar à nuvem.')
-              }
-              return null
-            }
-            targets.push(res?.provider === 'onedrive' ? 'OneDrive' : 'Google Drive')
-            return res
-          })
-          .catch((err) => {
-            errors.push(err?.message || String(err))
-            return null
-          })
-      )
-    }
-    if (ghReady) {
-      tasks.push(
-        syncWithGithub(user ? { name: user.name || '' } : undefined)
-          .then((res) => {
-            targets.push('GitHub')
-            return res
-          })
-          .catch((err) => {
-            errors.push(err?.message || String(err))
-            return null
-          })
-      )
-    }
-
-    await Promise.all(tasks)
-
-    const ok = targets.length > 0 && errors.length === 0
-    const msg = targets.length
-      ? `Sincronizado com ${targets.join(' + ')}${errors.length ? ` (avisos: ${errors.join(' | ')})` : ''}.`
-      : `Não foi possível sincronizar: ${errors.join(' | ')}`
+    const res = await syncWithGithub(user ? { name: user.name || '' } : undefined)
+    const msg = res?.pushed
+      ? `Sincronizado com GitHub (${cfg.repo}): ${res.pushed} arquivo(s) enviado(s).`
+      : `Já em dia com GitHub (${cfg.repo}).`
 
     emitState({
-      state: targets.length ? 'synced' : 'error',
+      state: 'synced',
       message: msg,
-      lastPullAt: targets.length ? new Date().toISOString() : bgState.lastPullAt,
-      error: errors.join(' | '),
+      lastPullAt: new Date().toISOString(),
+      error: '',
       scope
     })
 
-    return { ok, localOnly: false, targets, errors, message: msg }
+    return {
+      ok: true,
+      unconfigured: false,
+      localOnly: false,
+      targets: ['GitHub'],
+      errors: [],
+      lastCommitUrl: res?.lastCommitUrl || '',
+      message: msg
+    }
+  } catch (err) {
+    const msg = err?.message || String(err)
+    emitState({
+      state: 'error',
+      message: `Não foi possível sincronizar com o GitHub: ${msg}`,
+      error: msg,
+      scope
+    })
+    return {
+      ok: false,
+      unconfigured: false,
+      localOnly: false,
+      targets: [],
+      errors: [msg],
+      message: `Não foi possível sincronizar com o GitHub: ${msg}`
+    }
   } finally {
     isPulling = false
   }
@@ -127,57 +119,36 @@ function currentGithubSignature() {
   return `${userData.scope}|${cfg.repo}|${Boolean(cfg.token)}`
 }
 
-function formatSyncMessage(cloudRes, ghRes) {
-  const sources = []
-  if (cloudRes && !cloudRes.skipped && !cloudRes.error && !cloudRes.aborted) {
-    sources.push(cloudRes.provider === 'onedrive' ? 'OneDrive' : 'Google Drive')
-  }
-  if (ghRes && !ghRes.skipped && !ghRes.error && !ghRes.aborted && ghRes.found) {
-    sources.push('GitHub')
-  }
-
-  const added = (cloudRes?.added || 0) + (ghRes?.added || 0)
-  const updated = (cloudRes?.updated || 0) + (ghRes?.updated || 0)
-  const removed = (cloudRes?.removed || 0) + (ghRes?.removed || 0)
-  const docsAdded = (cloudRes?.docsAdded || 0) + (ghRes?.docsAdded || 0)
-  const graphAdded = (cloudRes?.graphAdded || 0) + (ghRes?.graphAdded || 0)
-  const graphUpdated = (cloudRes?.graphUpdated || 0) + (ghRes?.graphUpdated || 0)
-
-  const parts = [
-    docsAdded && `${docsAdded} documento(s)`,
-    added && `${added} marcação(ões) nova(s)`,
-    updated && `${updated} atualizada(s)`,
-    removed && `${removed} removida(s)`,
-    graphAdded && `${graphAdded} relação(ões) do grafo`,
-    graphUpdated && `${graphUpdated} relação(ões) atualizada(s)`
-  ].filter(Boolean)
-
-  if (!sources.length) {
-    if (cloudRes?.reason === 'sem-token') {
-      return 'Conectado: abra Fontes ou autorize o Drive para sincronizar as marcações.'
-    }
-    if (ghRes && !ghRes.found && !ghRes.error) {
-      return 'Repositório conectado (ainda sem arquivos do projeto).'
-    }
+function formatSyncMessage(ghRes) {
+  if (!ghRes || ghRes.skipped || ghRes.error || ghRes.aborted) {
     return 'Sincronização em dia.'
   }
+  if (!ghRes.found) {
+    return 'Repositório conectado (ainda sem arquivos do projeto).'
+  }
 
-  const label = sources.join(' + ')
+  const parts = [
+    ghRes.docsAdded && `${ghRes.docsAdded} documento(s)`,
+    ghRes.added && `${ghRes.added} marcação(ões) nova(s)`,
+    ghRes.updated && `${ghRes.updated} atualizada(s)`,
+    ghRes.removed && `${ghRes.removed} removida(s)`,
+    ghRes.graphAdded && `${ghRes.graphAdded} relação(ões) do grafo`,
+    ghRes.graphUpdated && `${ghRes.graphUpdated} relação(ões) atualizada(s)`
+  ].filter(Boolean)
+
   return parts.length
-    ? `Marcações sincronizadas (${label}): ${parts.join(', ')}.`
-    : `Marcações em dia com ${label}.`
+    ? `Sincronizado (GitHub): ${parts.join(', ')}.`
+    : 'Projeto, tags e marcações em dia com GitHub.'
 }
 
-async function runPull({ force = false, interactive = false } = {}) {
+async function runPull({ force = false } = {}) {
   await userData.whenReady()
   const scope = userData.scope
-  const cloudReady = isPersonalCloudSyncReady()
-  const ghReady = isGithubConfigured()
 
-  if (!cloudReady && !ghReady) {
+  if (!isGithubConfigured()) {
     emitState({
       state: 'unconfigured',
-      message: 'Faça login com Google/Microsoft ou configure o GitHub para sincronizar marcações.',
+      message: 'Configure o repositório privado do GitHub para sincronizar projetos, tags e marcações.',
       summary: null,
       error: '',
       scope
@@ -197,73 +168,46 @@ async function runPull({ force = false, interactive = false } = {}) {
   lastAttemptAt = now
   emitState({
     state: 'syncing',
-    message: 'Sincronizando marcações em segundo plano…',
+    message: 'Buscando projetos, tags e marcações no GitHub…',
     error: '',
     scope
   })
 
   isPulling = true
-  let cloudRes = null
-  let ghRes = null
-  const errors = []
-
   try {
-    if (cloudReady) {
-      try {
-        cloudRes = await syncWithPersonalCloud({ interactive, push: true })
-      } catch (err) {
-        const msg = err?.message || String(err)
-        console.warn('[FZL CAQDAS] Falha na sincronização em background da nuvem:', msg)
-        errors.push(msg)
-        cloudRes = { error: msg }
-      }
-    }
-
-    if (ghReady) {
-      try {
-        ghRes = await pullFromGithub()
-      } catch (err) {
-        const msg = err?.message || String(err)
-        console.warn('[FZL CAQDAS] Falha na sincronização em background do GitHub:', msg)
-        errors.push(msg)
-        ghRes = { error: msg }
-      }
-    }
-
-    if (userData.scope !== scope || cloudRes?.aborted || ghRes?.aborted) {
-      return { aborted: true }
-    }
-
-    const anyOk =
-      (cloudRes && !cloudRes.error && !cloudRes.skipped) ||
-      (ghRes && !ghRes.error && !ghRes.skipped)
-
-    if (!anyOk && errors.length > 0) {
-      const msg = errors.join(' | ')
+    let ghRes
+    try {
+      ghRes = await pullFromGithub()
+    } catch (err) {
+      const msg = err?.message || String(err)
+      console.warn('[FZL CAQDAS] Falha na sincronização em background do GitHub:', msg)
       emitState({
         state: 'error',
-        message: `Não foi possível sincronizar em background: ${msg}`,
+        message: `Não foi possível sincronizar com o GitHub: ${msg}`,
         error: msg,
         scope
       })
       return { error: msg }
     }
 
+    if (userData.scope !== scope || ghRes?.aborted) {
+      return { aborted: true }
+    }
+
     const summary = {
-      found: Boolean(cloudRes?.found || ghRes?.found),
-      docsAdded: (cloudRes?.docsAdded || 0) + (ghRes?.docsAdded || 0),
-      added: (cloudRes?.added || 0) + (ghRes?.added || 0),
-      updated: (cloudRes?.updated || 0) + (ghRes?.updated || 0),
-      removed: (cloudRes?.removed || 0) + (ghRes?.removed || 0),
-      graphAdded: (cloudRes?.graphAdded || 0) + (ghRes?.graphAdded || 0),
-      graphUpdated: (cloudRes?.graphUpdated || 0) + (ghRes?.graphUpdated || 0),
-      cloud: cloudRes,
+      found: Boolean(ghRes?.found),
+      docsAdded: ghRes?.docsAdded || 0,
+      added: ghRes?.added || 0,
+      updated: ghRes?.updated || 0,
+      removed: ghRes?.removed || 0,
+      graphAdded: ghRes?.graphAdded || 0,
+      graphUpdated: ghRes?.graphUpdated || 0,
       github: ghRes
     }
 
     emitState({
       state: 'synced',
-      message: formatSyncMessage(cloudRes, ghRes),
+      message: formatSyncMessage(ghRes),
       lastPullAt: new Date().toISOString(),
       summary,
       error: '',
@@ -276,36 +220,24 @@ async function runPull({ force = false, interactive = false } = {}) {
 }
 
 /**
- * Executa sincronização em segundo plano (Google Drive/OneDrive + GitHub se configurado).
+ * Executa sincronização em segundo plano (apenas pull do repositório privado do GitHub).
  * Deduplica execuções simultâneas e aplica cooldown para gatilhos automáticos.
  */
-export function triggerBackgroundPull({ force = false, interactive = false, reason = 'manual' } = {}) {
+export function triggerBackgroundPull({ force = false, reason = 'manual' } = {}) {
   if (inflightPromise) {
     if (!force) return inflightPromise
-    return inflightPromise.catch(() => null).then(() => triggerBackgroundPull({ force: true, interactive, reason }))
+    return inflightPromise.catch(() => null).then(() => triggerBackgroundPull({ force: true, reason }))
   }
-  const task = runPull({ force, interactive, reason }).finally(() => {
+  const task = runPull({ force, reason }).finally(() => {
     if (inflightPromise === task) inflightPromise = null
   })
   inflightPromise = task
   return task
 }
 
-function scheduleCloudPush() {
-  if (isPulling || !isPersonalCloudSyncReady()) return
-  if (dataPushTimer) clearTimeout(dataPushTimer)
-  dataPushTimer = setTimeout(() => {
-    dataPushTimer = null
-    if (isPulling || !isPersonalCloudSyncReady()) return
-    void syncWithPersonalCloud({ interactive: false, push: true }).catch((err) => {
-      console.warn('[FZL CAQDAS] Falha ao enviar marcações para a nuvem:', err?.message || err)
-    })
-  }, CLOUD_PUSH_DEBOUNCE_MS)
-}
-
 /**
- * Inicia a sincronização automática em background para restaurar marcações, documentos e grafo
- * ao abrir o aplicativo, autenticar/trocar de conta, configurar o GitHub/nuvem ou voltar à aba.
+ * Inicia a sincronização automática em background com o repositório privado do GitHub
+ * ao abrir o aplicativo, autenticar/trocar de conta, configurar o GitHub ou voltar à aba.
  */
 export function startBackgroundSync() {
   if (started || typeof window === 'undefined') return
@@ -336,16 +268,6 @@ export function startBackgroundSync() {
     lastGithubSignature = nextSig
     lastAttemptAt = 0
     void triggerBackgroundPull({ force: true, reason: 'config-saved' })
-  })
-
-  window.addEventListener('caqdas-cloud-sync-changed', () => {
-    if (isPersonalCloudSyncReady()) {
-      void triggerBackgroundPull({ force: false, reason: 'cloud-config-changed' })
-    }
-  })
-
-  window.addEventListener('caqdas-data-changed', () => {
-    scheduleCloudPush()
   })
 
   if (typeof document !== 'undefined') {

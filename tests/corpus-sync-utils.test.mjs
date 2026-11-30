@@ -229,4 +229,72 @@ describe('corpus-sync-utils', () => {
       ['grafo', 0]
     ])
   })
+
+  it('serializes and restores projects, activeProjectId, and document tags/tagsUpdatedAt', () => {
+    const projects = [
+      {
+        id: 'proj-default',
+        name: 'Projeto Inicial',
+        filterTags: [],
+        filterMode: 'any',
+        updatedAt: '1970-01-01T00:00:00.000Z'
+      },
+      {
+        id: 'proj-evasao',
+        name: 'Evasão EPT',
+        filterTags: ['evasao', 'pne'],
+        filterMode: 'any',
+        updatedAt: '2026-11-29T18:00:00.000Z'
+      }
+    ]
+    const snapshot = buildProjectSnapshotFiles({
+      project: projects[1],
+      projects,
+      activeProjectId: 'proj-evasao',
+      documents: [
+        {
+          id: 'doc-1',
+          title: 'Entrevista A.txt',
+          tags: ['evasao', 'entrevista'],
+          tagsUpdatedAt: '2026-11-29T18:05:00.000Z',
+          quotations: []
+        }
+      ],
+      excerpts: { schema: 'caqdas-trechos/v1', documents: [], excerpts: [] },
+      grafo: { schema: 'caqdas-grafo/v1', nodes: {}, relations: [], deleted: [] }
+    })
+
+    assert.equal(snapshot.projeto.activeProjectId, 'proj-evasao')
+    assert.equal(snapshot.projeto.projects.length, 2)
+    assert.deepEqual(snapshot.documentos.documents[0].tags, ['evasao', 'entrevista'])
+    assert.equal(snapshot.documentos.documents[0].tagsUpdatedAt, '2026-11-29T18:05:00.000Z')
+
+    // Local document initially had older/empty tags
+    const mergedDocs = mergeRemoteDocuments(
+      [{ id: 'doc-1', title: 'Entrevista A.txt', tags: [] }],
+      snapshot.documentos.documents
+    )
+    assert.deepEqual(mergedDocs.documents[0].tags, ['evasao', 'entrevista'])
+    assert.equal(mergedDocs.documents[0].tagsUpdatedAt, '2026-11-29T18:05:00.000Z')
+
+    let capturedMeta = null
+    applyRemoteProjectSnapshot({
+      remoteProjeto: snapshot.projeto,
+      remoteDocs: snapshot.documentos,
+      remoteTrechos: snapshot.trechos,
+      remoteGrafo: snapshot.grafo,
+      storage: {
+        importProjectMeta: (p, allP, activeId) => {
+          capturedMeta = { p, allP, activeId }
+        },
+        importRemoteDocuments: () => ({ added: 0, updated: 1 }),
+        importExcerpts: () => ({ added: 0, updated: 0, removed: 0, skipped: 0, codesAdded: 0 }),
+        importExcerptGraph: () => ({ added: 0, updated: 0, removed: 0 })
+      }
+    })
+
+    assert.equal(capturedMeta.activeId, 'proj-evasao')
+    assert.equal(capturedMeta.allP.length, 2)
+    assert.deepEqual(capturedMeta.p.filterTags, ['evasao', 'pne'])
+  })
 })

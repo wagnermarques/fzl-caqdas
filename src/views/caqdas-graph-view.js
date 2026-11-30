@@ -4,7 +4,6 @@ import { researchStorage } from '../services/storage-service.js'
 import { userData } from '../services/user-data-service.js'
 import { openForReading } from '../services/reading-intent.js'
 import { isGithubConfigured, syncWithGithub, getGithubConfig } from '../services/github-sync-service.js'
-import { isPersonalCloudSyncReady, syncWithPersonalCloud } from '../services/cloud-excerpts-sync-service.js'
 import {
   NODE_WIDTH,
   NODE_HEIGHT,
@@ -991,11 +990,9 @@ export class CaqdasGraphView extends LitElement {
 
   async _handleGithubSave() {
     if (this.githubSyncBusy) return
-    const ghReady = isGithubConfigured()
-    const cloudReady = isPersonalCloudSyncReady()
-    if (!ghReady && !cloudReady) {
+    if (!isGithubConfigured()) {
       const goConfig = confirm(
-        'O repositório remoto privado do GitHub (ou Google Drive/OneDrive) ainda não está configurado.\n\nDeseja ir para Persistência & Sincronização para configurar agora?'
+        'O repositório privado do GitHub ainda não está configurado neste aparelho.\n\nDeseja ir para Persistência & Sincronização para configurar agora?'
       )
       if (goConfig) window.location.hash = '#/config/persistencia'
       return
@@ -1003,21 +1000,8 @@ export class CaqdasGraphView extends LitElement {
     this.githubSyncBusy = true
     this.githubSyncStatus = null
     try {
-      if (!ghReady && cloudReady) {
-        const r = await syncWithPersonalCloud({ interactive: true, push: true })
-        const providerLabel = r.provider === 'onedrive' ? 'OneDrive' : 'Google Drive'
-        this.githubSyncStatus = {
-          kind: 'ok',
-          text: `Sincronizado com ${providerLabel} (${r.excerptCount || 0} trecho(s) e ${r.relationCount || 0} relação(ões)).`,
-          link: ''
-        }
-        return
-      }
       const user = authService.getCurrentUser?.()
       const r = await syncWithGithub(user ? { name: user.name || '' } : null)
-      if (cloudReady) {
-        void syncWithPersonalCloud({ interactive: false, push: true }).catch(() => {})
-      }
       const relInfo = r.relationCount ? ` e ${r.relationCount} relação(ões)` : ''
       const merged = [
         r.added && `${r.added} trecho(s) novo(s)`,
@@ -1438,9 +1422,7 @@ export class CaqdasGraphView extends LitElement {
             ?disabled=${this.githubSyncBusy}
             title=${this._githubConfigured
               ? `Sincronizar (pull + push) trechos e grafo com ${githubCfg.repo}`
-              : isPersonalCloudSyncReady()
-                ? 'Sincronizar (pull + push) marcações com a nuvem pessoal'
-                : 'Configurar nuvem ou GitHub privado para sincronizar'}
+              : 'Configurar repositório privado do GitHub para sincronizar'}
             @click=${this._handleGithubSave}
           >
             <md-icon>sync</md-icon>

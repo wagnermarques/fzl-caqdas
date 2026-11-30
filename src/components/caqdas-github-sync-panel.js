@@ -352,10 +352,11 @@ export class CaqdasGithubSyncPanel extends LitElement {
     const folder = projectFolder(researchStorage.getProject())
     const canAct = Boolean(this._repoDraft.trim() && (hasToken || this._tokenDraft.trim()))
     return html`
-      <h2><md-icon>commit</md-icon> GitHub — trechos e projeto em JSON</h2>
+      <h2><md-icon>commit</md-icon> GitHub — projetos, tags, trechos e grafo em JSON</h2>
       <p>
-        Use um <strong>repositório privado seu</strong> (ex.: <code>seu-usuario/caqdas-dados</code>). Os arquivos deste
-        projeto ficam em <code>${folder}/</code> (<code>projeto.json</code>, <code>documentos.json</code>,
+        Use um <strong>repositório privado seu</strong> (ex.: <code>seu-usuario/evasao-caqdas</code>). O Google Drive / OneDrive
+        guarda apenas os arquivos do corpus, enquanto todos os projetos, tags de documentos, trechos e relações do grafo ficam
+        centralizados no GitHub em <code>${folder}/</code> (<code>projeto.json</code>, <code>documentos.json</code>,
         <code>trechos.json</code>, <code>grafo.json</code>). Cada sincronização vira um commit, com histórico.
       </p>
 

@@ -1,13 +1,14 @@
 /**
  * Persistência dos trechos no GitHub (tarefa 4.0.6).
  *
- * Cada pesquisador usa o PRÓPRIO repositório privado (ex.: `usuario/caqdas-dados`):
- * a separação por usuário vem do dono do repositório, e dentro dele cada projeto tem sua pasta:
+ * Cada pesquisador usa o PRÓPRIO repositório privado (ex.: `usuario/evasao-caqdas`):
+ * a separação por usuário vem do dono do repositório, e todos os JSONs do app
+ * ficam centralizados na pasta canônica `projetos/proj-default/`:
  *
- *   projetos/<id-do-projeto>/
- *     projeto.json     ← nome, descrição e quem gravou
- *     documentos.json  ← materiais do corpus e onde estão na nuvem
- *     trechos.json     ← trechos (schema caqdas-trechos/v1), com marcas de exclusão
+ *   projetos/proj-default/
+ *     projeto.json     ← projetos cadastrados (`projects[]`), projeto ativo (`activeProjectId`) e filtros por tags
+ *     documentos.json  ← metadados dos materiais do corpus, `tags` e links para os arquivos no Drive/OneDrive
+ *     trechos.json     ← trechos (schema caqdas-trechos/v1), com marcas de exclusão e códigos
  *     grafo.json       ← posições de nós e inter-relações temáticas (schema caqdas-grafo/v1)
  *
  * O acesso é por token pessoal fine-grained (Contents: read/write só nesse repositório),
@@ -65,15 +66,11 @@ export function normalizeRepo(value) {
   return owner && repo ? `${owner}/${repo}` : v
 }
 
-/** Nome de pasta seguro a partir do id do projeto. */
-export function projectFolder(project) {
-  const slug = String(project?.id || 'projeto')
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-  return `projetos/${slug || 'projeto'}`
+export const WORKSPACE_SYNC_FOLDER = 'projetos/proj-default'
+
+/** Pasta canônica única no repositório GitHub (evita fragmentar projetos/tags em subpastas separadas). */
+export function projectFolder(_project = null) {
+  return WORKSPACE_SYNC_FOLDER
 }
 
 // --- HTTP ------------------------------------------------------------------------------

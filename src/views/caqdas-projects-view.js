@@ -295,7 +295,9 @@ export class CaqdasProjectsView extends LitElement {
     tagDraft: { state: true },
     statusMessage: { state: true },
     statusTone: { state: true },
-    syncBusy: { state: true }
+    syncBusy: { state: true },
+    needsGithubConfig: { state: true },
+    lastCommitUrl: { state: true }
   }
 
   constructor() {
@@ -313,6 +315,8 @@ export class CaqdasProjectsView extends LitElement {
     this.statusMessage = ''
     this.statusTone = 'ok'
     this.syncBusy = false
+    this.needsGithubConfig = false
+    this.lastCommitUrl = ''
   }
 
   connectedCallback() {
@@ -411,11 +415,15 @@ export class CaqdasProjectsView extends LitElement {
     }
 
     this.syncBusy = true
+    this.needsGithubConfig = false
+    this.lastCommitUrl = ''
     this.statusTone = 'ok'
-    this.statusMessage = `${label} Sincronizando JSON…`
+    this.statusMessage = `${label} Sincronizando JSON no GitHub…`
     try {
-      const syncRes = await syncAllConfiguredTargets({ interactive: true })
-      this.statusTone = syncRes.errors?.length && !syncRes.targets?.length ? 'warn' : 'ok'
+      const syncRes = await syncAllConfiguredTargets()
+      this.needsGithubConfig = Boolean(syncRes.unconfigured)
+      this.lastCommitUrl = syncRes.lastCommitUrl || ''
+      this.statusTone = syncRes.unconfigured || !syncRes.ok ? 'warn' : 'ok'
       this.statusMessage = `${label} ${syncRes.message}`
     } finally {
       this.syncBusy = false
@@ -662,7 +670,28 @@ export class CaqdasProjectsView extends LitElement {
           </div>
 
           ${this.statusMessage
-            ? html`<div class="status-msg ${this.statusTone === 'warn' ? 'warn' : ''}">${this.statusMessage}</div>`
+            ? html`
+                <div class="status-msg ${this.statusTone === 'warn' ? 'warn' : ''}">
+                  ${this.statusMessage}
+                  ${this.needsGithubConfig
+                    ? html`
+                        <a href="#/config/persistencia" style="color: #006a6a; font-weight: 700; margin-left: 6px;">
+                          Configurar GitHub →
+                        </a>
+                      `
+                    : ''}
+                  ${this.lastCommitUrl
+                    ? html`
+                        <a
+                          href=${this.lastCommitUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style="color: #006a6a; font-weight: 700; margin-left: 6px;"
+                        >Ver commit ↗</a>
+                      `
+                    : ''}
+                </div>
+              `
             : ''}
 
           <div style="display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap;">

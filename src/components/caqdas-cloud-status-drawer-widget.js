@@ -297,7 +297,7 @@ export class CaqdasCloudStatusDrawerWidget extends LitElement {
       return html`
         <div class="bg-sync-box">
           <span>
-            ${bg.message || 'Faça login ou configure o GitHub para sincronizar marcações.'}
+            ${bg.message || 'Configure o repositório privado do GitHub para sincronizar projetos, tags e marcações.'}
             <a
               href="#/config/persistencia"
               style="color: #0284c7; font-weight: 600;"
@@ -323,8 +323,8 @@ export class CaqdasCloudStatusDrawerWidget extends LitElement {
           type="button"
           class="bg-sync-btn"
           ?disabled=${bg.state === 'syncing'}
-          title="Buscar e sincronizar marcações da nuvem (Drive/OneDrive) e GitHub"
-          @click=${() => void triggerBackgroundPull({ force: true, interactive: true, reason: 'manual' })}
+          title="Buscar projetos, tags e marcações do repositório privado do GitHub"
+          @click=${() => void triggerBackgroundPull({ force: true, reason: 'manual' })}
         >
           ${bg.state === 'syncing' ? '…' : 'Atualizar'}
         </button>

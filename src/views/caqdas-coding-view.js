@@ -6,7 +6,6 @@ import { takeReadingRequest } from '../services/reading-intent.js'
 import { extractPdfText, pdfDocumentFields, loadPdfjs } from '../services/pdf-text.js'
 import { hydrateLegislationDocument } from '../services/legislation-service.js'
 import { isGithubConfigured, syncWithGithub, getGithubConfig } from '../services/github-sync-service.js'
-import { isPersonalCloudSyncReady, syncWithPersonalCloud } from '../services/cloud-excerpts-sync-service.js'
 import { CaqdasDocxCodingController, CaqdasPersonalCloudDocsController } from '../controllers/caqdas-controllers.js'
 import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
@@ -1292,11 +1291,9 @@ export class CaqdasCodingView extends LitElement {
 
   async _handleGithubSave() {
     if (this.githubSyncBusy) return
-    const ghReady = isGithubConfigured()
-    const cloudReady = isPersonalCloudSyncReady()
-    if (!ghReady && !cloudReady) {
+    if (!isGithubConfigured()) {
       const goConfig = confirm(
-        'O repositório remoto privado do GitHub (ou Google Drive/OneDrive) ainda não está configurado.\n\nDeseja ir para Persistência & Sincronização para configurar agora?'
+        'O repositório privado do GitHub ainda não está configurado neste aparelho.\n\nDeseja ir para Persistência & Sincronização para configurar agora?'
       )
       if (goConfig) {
         if (this._reader?.fullscreen) {
@@ -1309,31 +1306,8 @@ export class CaqdasCodingView extends LitElement {
     this.githubSyncBusy = true
     this.githubSyncStatus = null
     try {
-      if (!ghReady && cloudReady) {
-        const r = await syncWithPersonalCloud({ interactive: true, push: true })
-        const providerLabel = r.provider === 'onedrive' ? 'OneDrive' : 'Google Drive'
-        const merged = [
-          r.added && `${r.added} trecho(s) novo(s)`,
-          r.updated && `${r.updated} trecho(s) atualizado(s)`,
-          r.removed && `${r.removed} removido(s)`,
-          r.graphAdded && `${r.graphAdded} relação(ões) nova(s)`,
-          r.graphUpdated && `${r.graphUpdated} relação(ões) atualizada(s)`
-        ].filter(Boolean)
-        this.githubSyncStatus = {
-          kind: 'ok',
-          short: 'Sincronizado',
-          text:
-            `Sincronizado com ${providerLabel} (${r.excerptCount || 0} trecho(s) e ${r.relationCount || 0} relação(ões)).` +
-            (merged.length ? ` Recebido: ${merged.join(', ')}.` : ''),
-          link: ''
-        }
-        return
-      }
       const user = authService.getCurrentUser?.()
       const r = await syncWithGithub(user ? { name: user.name || '' } : null)
-      if (cloudReady) {
-        void syncWithPersonalCloud({ interactive: false, push: true }).catch(() => {})
-      }
       const relInfo = r.relationCount ? ` e ${r.relationCount} relação(ões)` : ''
       const merged = [
         r.added && `${r.added} trecho(s) novo(s) do GitHub`,
@@ -1631,9 +1605,7 @@ export class CaqdasCodingView extends LitElement {
                       ?disabled=${this.githubSyncBusy}
                       title=${this._githubConfigured
                         ? `Sincronizar (pull + push) trechos e grafo com ${githubCfg.repo}`
-                        : isPersonalCloudSyncReady()
-                          ? 'Sincronizar (pull + push) marcações com a nuvem pessoal'
-                          : 'Configurar nuvem ou GitHub privado para sincronizar'}
+                        : 'Configurar repositório privado do GitHub para sincronizar'}
                       @click=${this._handleGithubSave}
                     >
                       <md-icon>sync</md-icon>
@@ -1714,9 +1686,7 @@ export class CaqdasCodingView extends LitElement {
                       ?disabled=${this.githubSyncBusy}
                       title=${this._githubConfigured
                         ? `Sincronizar (pull + push) trechos e grafo com ${githubCfg.repo}`
-                        : isPersonalCloudSyncReady()
-                          ? 'Sincronizar (pull + push) marcações com a nuvem pessoal'
-                          : 'Configurar nuvem ou GitHub privado para sincronizar'}
+                        : 'Configurar repositório privado do GitHub para sincronizar'}
                       @click=${this._handleGithubSave}
                     >
                       <md-icon>sync</md-icon>
