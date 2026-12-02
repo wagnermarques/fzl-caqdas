@@ -1443,7 +1443,7 @@ export class CaqdasSourcesView extends LitElement {
 
             <div class="corpus-rules-badge">
               <md-icon>verified</md-icon>
-              <span>Bardin: Corpus Exaustivo &amp; Pertinente</span>
+              <span>Bardin (2011, p. 126–128): Corpus Exaustivo &amp; Pertinente</span>
             </div>
           </div>
         </div>

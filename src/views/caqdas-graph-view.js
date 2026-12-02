@@ -1436,7 +1436,7 @@ export class CaqdasGraphView extends LitElement {
 
       <div class="theory-banner">
         <span>
-          📚 <strong>Análise Temática &amp; das Relações (Bardin):</strong> agrupa marcações em núcleos de sentido e explicita
+          📚 <strong>Análise Temática &amp; das Relações (BARDIN, 2011, p. 135, 259–274):</strong> agrupa marcações em núcleos de sentido e explicita
           coocorrências, convergências e contrastes antes da inferência teórica.
         </span>
         <a class="theory-link" href="#/teoria-bardin?secao=analise-tematica-relacoes">

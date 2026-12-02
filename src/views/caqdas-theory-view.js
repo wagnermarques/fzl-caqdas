@@ -136,6 +136,25 @@ export class CaqdasTheoryView extends LitElement {
       color: #00695c;
     }
 
+    .citation-tag {
+      display: inline-block;
+      font-size: 0.76rem;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #f1f5f9;
+      color: #334155;
+      border: 1px solid #cbd5e1;
+      white-space: nowrap;
+    }
+
+    .edition-note {
+      font-size: 0.82rem;
+      color: #475569;
+      margin-top: 6px;
+      font-family: inherit;
+    }
+
     .rule-item {
       background: #fafafa;
       border: 1px solid #ececec;
@@ -384,14 +403,21 @@ export class CaqdasTheoryView extends LitElement {
           Definição Clássica — ${fw.author}
         </h2>
         <div class="quote-classic">${fw.classicDefinition}</div>
+        <div class="abnt-box">
+          <strong>Edição de Referência das Páginas Citadas:</strong> ${fw.editionReference}
+          <div class="edition-note">${fw.editionNote}</div>
+        </div>
 
         <h3 style="margin: 18px 0 10px 0;">Modalidades da Análise de Conteúdo</h3>
         <div class="grid-2">
           ${fw.modalities.map(m => html`
             <div class="rule-item">
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 6px;">
                 <strong>${m.name}</strong>
-                <span class="pill pill-phase">${m.usage}</span>
+                <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+                  <span class="pill pill-phase">${m.usage}</span>
+                  <span class="citation-tag">(${m.citation})</span>
+                </div>
               </div>
               <div style="font-size: 0.9rem; color: #444;">${m.description}</div>
             </div>
@@ -401,7 +427,10 @@ export class CaqdasTheoryView extends LitElement {
 
       ${fw.phases.map(phase => html`
         <div class="card">
-          <h2 style="margin-top: 0; color: var(--md-sys-color-primary, #006a6a);">${phase.title}</h2>
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px;">
+            <h2 style="margin: 0; color: var(--md-sys-color-primary, #006a6a);">${phase.title}</h2>
+            <span class="citation-tag">(${phase.citation})</span>
+          </div>
           <p style="margin: 0 0 14px 0; color: #444;">${phase.objective}</p>
 
           <div class="grid-2">
@@ -409,7 +438,10 @@ export class CaqdasTheoryView extends LitElement {
               <h4 style="margin: 0 0 8px 0;">Etapas Operacionais</h4>
               ${phase.steps.map(st => html`
                 <div class="rule-item">
-                  <strong>${st.name}</strong>
+                  <div style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px;">
+                    <strong>${st.name}</strong>
+                    <span class="citation-tag">(${st.citation})</span>
+                  </div>
                   <div style="font-size: 0.9rem; color: #444; margin-top: 4px;">${st.detail}</div>
                 </div>
               `)}
@@ -419,7 +451,10 @@ export class CaqdasTheoryView extends LitElement {
               <h4 style="margin: 0 0 8px 0;">${phase.rulesTitle}</h4>
               ${phase.rules.map(r => html`
                 <div class="rule-item" style="background: #f4f9f9; border-color: #d6e9e8;">
-                  <strong style="color: #005b5b;">${r.name}</strong>
+                  <div style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px;">
+                    <strong style="color: #005b5b;">${r.name}</strong>
+                    <span class="citation-tag">(${r.citation})</span>
+                  </div>
                   <div style="font-size: 0.9rem; color: #333; margin-top: 4px;">${r.description}</div>
                 </div>
               `)}
@@ -454,7 +489,10 @@ export class CaqdasTheoryView extends LitElement {
               ${g.pillars.map(
                 (p) => html`
                   <div class="rule-item" style="background: #f4f9f9; border-color: #d6e9e8;">
-                    <strong style="color: #005b5b;">${p.title}</strong>
+                    <div style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px;">
+                      <strong style="color: #005b5b;">${p.title}</strong>
+                      <span class="citation-tag">(${p.citation})</span>
+                    </div>
                     <div style="font-size: 0.9rem; color: #333; margin-top: 4px; line-height: 1.55;">
                       ${p.detail}
                     </div>
@@ -467,8 +505,9 @@ export class CaqdasTheoryView extends LitElement {
             <table>
               <thead>
                 <tr>
-                  <th style="width: 30%;">Tipo de ligação no Grafo</th>
+                  <th style="width: 24%;">Tipo de ligação no Grafo</th>
                   <th>Sentido metodológico na Análise Temática / das Relações</th>
+                  <th style="width: 22%;">Referência (Bardin)</th>
                 </tr>
               </thead>
               <tbody>
@@ -477,6 +516,7 @@ export class CaqdasTheoryView extends LitElement {
                     <tr>
                       <td><strong>${row.relation}</strong></td>
                       <td>${row.meaning}</td>
+                      <td><span class="citation-tag">${row.citation}</span></td>
                     </tr>
                   `
                 )}
@@ -804,8 +844,9 @@ export class CaqdasTheoryView extends LitElement {
         <table>
           <thead>
             <tr>
-              <th style="width: 30%;">Construto / Etapa de Bardin</th>
+              <th style="width: 26%;">Construto / Etapa de Bardin</th>
               <th>Requisito Funcional Direcionado no Software</th>
+              <th style="width: 24%;">Referência (Bardin)</th>
             </tr>
           </thead>
           <tbody>
@@ -813,6 +854,7 @@ export class CaqdasTheoryView extends LitElement {
               <tr>
                 <td><strong>${row.bardinConcept}</strong></td>
                 <td>${row.softwareRequirement}</td>
+                <td><span class="citation-tag">${row.citation}</span></td>
               </tr>
             `)}
           </tbody>
