@@ -31,6 +31,7 @@ const hasValidStoredMsId = /^[0-9a-f-]{8,}$/i.test(storedMicrosoftId)
 import './views/caqdas-home-view.js'
 import './views/caqdas-projects-view.js'
 import './views/caqdas-sources-view.js'
+import './views/caqdas-google-docs-view.js'
 import './views/caqdas-coding-view.js'
 import './views/caqdas-graph-view.js'
 import './views/caqdas-codebook-view.js'
@@ -99,6 +100,12 @@ createAppShell({
       name: 'fontes',
       match: pattern('/fontes'),
       render: () => html`<caqdas-sources-view></caqdas-sources-view>`
+    },
+    {
+      name: 'google-docs',
+      title: 'Editor Google Docs',
+      match: pattern('/google-docs'),
+      render: () => html`<caqdas-google-docs-view></caqdas-google-docs-view>`
     },
     {
       name: 'codificacao',
@@ -176,7 +183,8 @@ createAppShell({
         items: [
           { label: 'Visão Geral (Dashboard)', href: '#/', icon: 'dashboard' },
           { label: 'Projetos & Filtros de Corpus', href: '#/projetos', icon: 'workspaces' },
-          { label: 'Fontes & Documentos', href: '#/fontes', icon: 'folder_open' }
+          { label: 'Fontes & Documentos', href: '#/fontes', icon: 'folder_open' },
+          { label: 'Editar no Google Docs', href: '#/google-docs', icon: 'description' }
         ]
       },
       {

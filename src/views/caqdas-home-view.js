@@ -183,6 +183,11 @@ export class CaqdasHomeView extends LitElement {
             Documentos & Fontes
           </md-outlined-button>
 
+          <md-outlined-button href="#/google-docs">
+            <md-icon slot="icon">description</md-icon>
+            Editar no Google Docs
+          </md-outlined-button>
+
           <md-outlined-button href="#/comparativo">
             <md-icon slot="icon">compare_arrows</md-icon>
             Análise Comparativa

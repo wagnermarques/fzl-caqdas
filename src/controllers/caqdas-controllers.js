@@ -894,6 +894,122 @@ export class CaqdasPersonalCloudDocsController extends FzlPersonalCloudDocsContr
   }
 
   /**
+   * Lista os arquivos na pasta inicial do Google Drive (`/APP-CAQDAS-HOME-DIR`) para
+   * seleção e edição no Google Docs. Funciona sempre que o usuário estiver conectado ao Google,
+   * mesmo que a persistência padrão esteja configurada como local.
+   * @returns {Promise<{ success: boolean, folderId?: string, files: Array, error?: string }>}
+   */
+  async listGoogleDriveEditableFiles({ interactive = true } = {}) {
+    try {
+      if (!interactive) {
+        const probe = await this.probeSessionDriveScope()
+        if (!probe.hasDriveScope) return { success: false, error: 'sem-token', files: [] }
+      }
+      const token = await this.resolveCloudAccessToken('google-drive')
+      if (!token) return { success: false, error: 'Sem token de acesso ao Google Drive.', files: [] }
+      const folderId = await this.ensureCloudHomeFolderId('google-drive', token)
+      if (!folderId) return { success: false, error: 'Pasta inicial não encontrada no Google Drive.', files: [] }
+
+      const escapedName = researchStorage.getHomeDirName().replace(/\\/g, '\\\\').replace(/'/g, "\\'")
+      const folderQuery = encodeURIComponent(
+        `name='${escapedName}' and mimeType='application/vnd.google-apps.folder' and 'root' in parents and trashed=false`
+      )
+      const foldersRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${folderQuery}&fields=files(id)&pageSize=20`, {
+        headers: { Authorization: `Bearer ${token}` }
+      })
+      const folderIds = new Set([folderId])
+      if (foldersRes.ok) ((await foldersRes.json())?.files || []).forEach((f) => folderIds.add(f.id))
+      const parentsClause = [...folderIds].map((id) => `'${id}' in parents`).join(' or ')
+
+      const files = []
+      let pageToken = ''
+      do {
+        const q = encodeURIComponent(`(${parentsClause}) and trashed=false`)
+        const url =
+          `https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=200&orderBy=modifiedTime%20desc` +
+          `&fields=nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,webViewLink)` +
+          (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '')
+        const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+        if (!res.ok) return { success: false, error: `HTTP ${res.status}`, files: [] }
+        const data = await res.json()
+        for (const f of data.files || []) {
+          const mime = String(f.mimeType || '')
+          const name = String(f.name || '')
+          if (mime === 'application/vnd.google-apps.folder' || mime === 'folder') continue
+          if (name === '.caqdas-dados' || /^\.caqdas-.*\.json$/i.test(name)) continue
+          files.push({
+            id: f.id,
+            name,
+            mimeType: mime,
+            size: Number(f.size || 0),
+            createdTime: f.createdTime || '',
+            modifiedTime: f.modifiedTime || '',
+            webViewLink:
+              f.webViewLink ||
+              (mime === 'application/vnd.google-apps.document'
+                ? `https://docs.google.com/document/d/${encodeURIComponent(f.id)}/edit`
+                : `https://drive.google.com/file/d/${encodeURIComponent(f.id)}/view`)
+          })
+        }
+        pageToken = data.nextPageToken || ''
+      } while (pageToken)
+
+      return { success: true, folderId, files }
+    } catch (err) {
+      return { success: false, error: err?.message || String(err), files: [] }
+    }
+  }
+
+  /**
+   * Cria um novo documento em branco do Google Docs dentro de `/APP-CAQDAS-HOME-DIR`.
+   * @returns {Promise<{ success: boolean, file?: object, error?: string }>}
+   */
+  async createGoogleDocInHomeFolder(title) {
+    const cleanTitle = String(title || '').trim() || `Documento CAQDAS ${new Date().toISOString().slice(0, 10)}`
+    try {
+      const token = await this.resolveCloudAccessToken('google-drive')
+      if (!token) return { success: false, error: 'Sem token de acesso ao Google Drive.' }
+      const folderId = await this.ensureCloudHomeFolderId('google-drive', token)
+      if (!folderId) return { success: false, error: 'Pasta inicial não encontrada no Google Drive.' }
+
+      const res = await fetch(
+        'https://www.googleapis.com/drive/v3/files?fields=id,name,mimeType,webViewLink,modifiedTime',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            name: cleanTitle,
+            mimeType: 'application/vnd.google-apps.document',
+            parents: [folderId]
+          })
+        }
+      )
+      if (!res.ok) {
+        const text = await res.text()
+        const errInfo = this._parseGoogleApiError(res.status, text)
+        return { success: false, error: this._formatCloudError('google-drive', errInfo, `HTTP ${res.status}`) }
+      }
+      const created = await res.json()
+      return {
+        success: true,
+        file: {
+          id: created.id,
+          name: created.name || cleanTitle,
+          mimeType: created.mimeType || 'application/vnd.google-apps.document',
+          modifiedTime: created.modifiedTime || new Date().toISOString(),
+          webViewLink:
+            created.webViewLink || `https://docs.google.com/document/d/${encodeURIComponent(created.id)}/edit`
+        }
+      }
+    } catch (err) {
+      return { success: false, error: err?.message || String(err) }
+    }
+  }
+
+  /**
    * Baixa o conteúdo de um arquivo sincronizado para guardar uma cópia local (IndexedDB).
    * @returns {Promise<File|null>}
    */
