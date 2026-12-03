@@ -31,6 +31,26 @@ export function inferDocType(explicitType = '', ext = '', mimeType = '') {
   return 'interview'
 }
 
+function normalizeSimpleTagKey(raw) {
+  return String(raw || '')
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+}
+
+/**
+ * Retorna true se a lista de tags estiver vazia ou contiver apenas tags padrão geradas na importação.
+ */
+export function hasOnlyDefaultTags(tags, type = '') {
+  const keys = (Array.isArray(tags) ? tags : []).map(normalizeSimpleTagKey).filter(Boolean)
+  if (keys.length === 0) return true
+  const defaults = new Set(['nuvem', 'sincronizado'])
+  const normType = normalizeSimpleTagKey(type)
+  if (normType) defaults.add(normType)
+  return keys.every((k) => defaults.has(k))
+}
+
 /**
  * Restaura metadados de documentos vindos de `documentos.json` / `trechos.json` sem
  * sobrescrever conteúdo extraído (`content`, `docxBlocks`) ou marcações locais.
@@ -82,12 +102,19 @@ export function mergeRemoteDocuments(localDocs, remoteDocsList, { formatFolder }
         const remoteTs = typeof raw.tagsUpdatedAt === 'string' ? raw.tagsUpdatedAt : ''
         const localTs = typeof existing.tagsUpdatedAt === 'string' ? existing.tagsUpdatedAt : ''
         const localEmpty = !Array.isArray(existing.tags) || existing.tags.length === 0
-        if (
+        const docType = raw.type || existing.type || ''
+        const shouldAdoptTags =
           (remoteTs && (!localTs || remoteTs > localTs)) ||
-          (!localTs && localEmpty && raw.tags.length > 0)
-        ) {
-          patch.tags = [...raw.tags]
-          if (remoteTs) patch.tagsUpdatedAt = remoteTs
+          (!localTs && localEmpty && raw.tags.length > 0) ||
+          (!localTs && hasOnlyDefaultTags(existing.tags, existing.type) && !hasOnlyDefaultTags(raw.tags, docType))
+        if (shouldAdoptTags) {
+          const sameTags =
+            Array.isArray(existing.tags) &&
+            existing.tags.length === raw.tags.length &&
+            existing.tags.every((t, i) => t === raw.tags[i])
+          const tsAdvanced = Boolean(remoteTs && remoteTs !== localTs)
+          if (!sameTags) patch.tags = [...raw.tags]
+          if (tsAdvanced && (!sameTags || !localTs)) patch.tagsUpdatedAt = remoteTs
         }
       }
 
@@ -124,6 +151,7 @@ export function mergeRemoteDocuments(localDocs, remoteDocsList, { formatFolder }
       size: Number(raw.size || 0),
       uploadedAt: Number(raw.uploadedAt || Date.now()),
       tags: Array.isArray(raw.tags) ? raw.tags : ['sincronizado', type],
+      ...(raw.tagsUpdatedAt ? { tagsUpdatedAt: String(raw.tagsUpdatedAt) } : {}),
       content: '',
       quotations: [],
       ...(raw.legislation ? { legislation: raw.legislation } : {}),
@@ -163,6 +191,8 @@ export function buildProjectSnapshotFiles({
   project = {},
   projects = null,
   activeProjectId = null,
+  categories = null,
+  memos = null,
   documents = [],
   excerpts = {},
   grafo = {},
@@ -203,11 +233,14 @@ export function buildProjectSnapshotFiles({
         name: project.name || '',
         description: project.description || '',
         createdDate: project.createdDate || '',
+        updatedAt: project.updatedAt || '',
         filterTags: Array.isArray(project.filterTags) ? project.filterTags : [],
         filterMode: project.filterMode === 'all' ? 'all' : 'any'
       },
       ...(Array.isArray(projects) ? { projects } : {}),
       ...(activeProjectId ? { activeProjectId } : {}),
+      ...(Array.isArray(categories) ? { categories } : {}),
+      ...(Array.isArray(memos) ? { memos } : {}),
       files: { documentos: 'documentos.json', trechos: 'trechos.json', grafo: 'grafo.json' }
     },
     documentos: { schema: DOCUMENTS_SCHEMA, savedAt: now, documents: serializedDocs },
@@ -217,8 +250,8 @@ export function buildProjectSnapshotFiles({
 }
 
 /**
- * Aplica metadados de projeto, documentos, códigos, trechos e grafo vindos de uma fonte remota
- * sobre o `storage` local, preservando conteúdo local e respeitando timestamps/tombstones.
+ * Aplica metadados de projeto, documentos, códigos, categorias, memos, trechos e grafo
+ * vindos de uma fonte remota sobre o `storage` local, preservando conteúdo local e timestamps.
  */
 export function applyRemoteProjectSnapshot({
   remoteProjeto = null,
@@ -237,12 +270,25 @@ export function applyRemoteProjectSnapshot({
     throw new Error(`${labelPrefix}grafo.json não está no formato ${graphSchema}.`)
   }
 
+  let projectUpdated = false
   if (remoteProjeto?.project || Array.isArray(remoteProjeto?.projects)) {
-    storage.importProjectMeta(
-      remoteProjeto.project || null,
-      remoteProjeto.projects || null,
-      remoteProjeto.activeProjectId || null
+    projectUpdated = Boolean(
+      storage.importProjectMeta(
+        remoteProjeto.project || null,
+        remoteProjeto.projects || null,
+        remoteProjeto.activeProjectId || null
+      )
     )
+  }
+
+  let categoriesAdded = 0
+  if (Array.isArray(remoteProjeto?.categories) && typeof storage.importRemoteCategories === 'function') {
+    categoriesAdded = Number(storage.importRemoteCategories(remoteProjeto.categories)?.added || 0)
+  }
+
+  let memosAdded = 0
+  if (Array.isArray(remoteProjeto?.memos) && typeof storage.importRemoteMemos === 'function') {
+    memosAdded = Number(storage.importRemoteMemos(remoteProjeto.memos)?.added || 0)
   }
 
   const docsList = [
@@ -263,7 +309,11 @@ export function applyRemoteProjectSnapshot({
 
   return {
     found: Boolean(remoteProjeto || remoteDocs || remoteTrechos || remoteGrafo),
+    projectUpdated,
     docsAdded: docsRes.added,
+    docsUpdated: docsRes.updated || 0,
+    categoriesAdded,
+    memosAdded,
     ...trechosRes,
     graphAdded: graphRes.added,
     graphUpdated: graphRes.updated,
@@ -271,25 +321,71 @@ export function applyRemoteProjectSnapshot({
   }
 }
 
+function mergeMissingById(localItems, remoteItems, isValid, normalizeItem) {
+  const items = Array.isArray(localItems) ? [...localItems] : []
+  const seen = new Set(items.map((item) => item?.id).filter(Boolean))
+  let added = 0
+
+  for (const raw of Array.isArray(remoteItems) ? remoteItems : []) {
+    if (!raw?.id || seen.has(raw.id) || !isValid(raw)) continue
+    seen.add(raw.id)
+    items.push(normalizeItem(raw))
+    added++
+  }
+
+  return { items, added }
+}
+
 /**
  * Adiciona códigos vindos de `trechos.json.codes` que ainda não existam localmente.
  */
 export function mergeRemoteCodes(localCodes, remoteCodes) {
-  const codes = Array.isArray(localCodes) ? [...localCodes] : []
-  const seen = new Set(codes.map((c) => c?.id).filter(Boolean))
-  let added = 0
-
-  for (const rc of Array.isArray(remoteCodes) ? remoteCodes : []) {
-    if (!rc?.id || !rc?.name || seen.has(rc.id)) continue
-    seen.add(rc.id)
-    codes.push({
+  const res = mergeMissingById(
+    localCodes,
+    remoteCodes,
+    (rc) => Boolean(rc.name),
+    (rc) => ({
       id: String(rc.id),
       name: String(rc.name),
       color: rc.color ? String(rc.color) : '#006a6a',
       categoryId: rc.categoryId || null
     })
-    added++
-  }
+  )
+  return { codes: res.items, added: res.added }
+}
 
-  return { codes, added }
+/**
+ * Adiciona categorias vindas de `projeto.json.categories` que ainda não existam localmente.
+ */
+export function mergeRemoteCategories(localCategories, remoteCategories) {
+  const res = mergeMissingById(
+    localCategories,
+    remoteCategories,
+    (rc) => Boolean(rc.name),
+    (rc) => ({
+      ...rc,
+      id: String(rc.id),
+      name: String(rc.name),
+      color: rc.color ? String(rc.color) : '#006a6a'
+    })
+  )
+  return { categories: res.items, added: res.added }
+}
+
+/**
+ * Adiciona memos analíticos vindos de `projeto.json.memos` que ainda não existam localmente.
+ */
+export function mergeRemoteMemos(localMemos, remoteMemos) {
+  const res = mergeMissingById(
+    localMemos,
+    remoteMemos,
+    (rm) => Boolean(rm.title || rm.content),
+    (rm) => ({
+      ...rm,
+      id: String(rm.id),
+      title: String(rm.title || ''),
+      content: String(rm.content || '')
+    })
+  )
+  return { memos: res.items, added: res.added }
 }

@@ -2,7 +2,11 @@ import { LitElement, html, css } from 'lit'
 import { authService } from 'fzl-fund-appshell--lit'
 import { researchStorage, getPersistenceProviderLabel } from '../services/storage-service.js'
 import { CaqdasPersonalCloudDocsController } from '../controllers/caqdas-controllers.js'
-import { getBackgroundSyncState, triggerBackgroundPull } from '../services/background-sync-service.js'
+import {
+  getBackgroundSyncState,
+  triggerBackgroundPull,
+  syncAllConfiguredTargets
+} from '../services/background-sync-service.js'
 import '@material/web/button/outlined-button.js'
 import '@material/web/icon/icon.js'
 import '@fzl/webcomponents-lit/reader-chapterview'
@@ -94,6 +98,13 @@ export class CaqdasCloudStatusDrawerWidget extends LitElement {
       color: #991b1b;
     }
 
+    .bg-sync-box.pending,
+    .bg-sync-box.offline-pending {
+      background: #fffbeb;
+      border-color: #fde68a;
+      color: #92400e;
+    }
+
     .bg-sync-btn {
       background: transparent;
       border: 1px solid #cbd5e1;
@@ -128,9 +139,9 @@ export class CaqdasCloudStatusDrawerWidget extends LitElement {
     super()
     this.currentUser = authService.getCurrentUser?.() || null
     this.cloudConfig = researchStorage.getCloudSyncConfig()
-    this.documents = researchStorage.getDocuments()
+    this.documents = [...researchStorage.getDocuments()]
     this.totalDocuments = researchStorage.getAllDocuments().length
-    this.projects = researchStorage.getProjects()
+    this.projects = [...researchStorage.getProjects()]
     this.activeProjectId = researchStorage.getActiveProjectId()
     this.bgSync = getBackgroundSyncState()
     this.cloudController = new CaqdasPersonalCloudDocsController(this)
@@ -140,9 +151,9 @@ export class CaqdasCloudStatusDrawerWidget extends LitElement {
     super.connectedCallback()
     this.currentUser = authService.getCurrentUser?.() || null
     this.cloudConfig = researchStorage.getCloudSyncConfig()
-    this.documents = researchStorage.getDocuments()
+    this.documents = [...researchStorage.getDocuments()]
     this.totalDocuments = researchStorage.getAllDocuments().length
-    this.projects = researchStorage.getProjects()
+    this.projects = [...researchStorage.getProjects()]
     this.activeProjectId = researchStorage.getActiveProjectId()
     this.bgSync = getBackgroundSyncState()
 
@@ -158,10 +169,11 @@ export class CaqdasCloudStatusDrawerWidget extends LitElement {
     }
 
     this._onDataChanged = () => {
-      this.documents = researchStorage.getDocuments()
+      this.documents = [...researchStorage.getDocuments()]
       this.totalDocuments = researchStorage.getAllDocuments().length
-      this.projects = researchStorage.getProjects()
+      this.projects = [...researchStorage.getProjects()]
       this.activeProjectId = researchStorage.getActiveProjectId()
+      this.requestUpdate()
     }
 
     this._onBgSyncChanged = (e) => {
@@ -170,6 +182,7 @@ export class CaqdasCloudStatusDrawerWidget extends LitElement {
 
     window.addEventListener('caqdas-cloud-sync-changed', this._onCloudChanged)
     window.addEventListener('caqdas-data-changed', this._onDataChanged)
+    window.addEventListener('caqdas-project-changed', this._onDataChanged)
     window.addEventListener('caqdas-bg-sync-changed', this._onBgSyncChanged)
   }
 
@@ -178,6 +191,7 @@ export class CaqdasCloudStatusDrawerWidget extends LitElement {
     this._unsubAuth?.()
     window.removeEventListener('caqdas-cloud-sync-changed', this._onCloudChanged)
     window.removeEventListener('caqdas-data-changed', this._onDataChanged)
+    window.removeEventListener('caqdas-project-changed', this._onDataChanged)
     window.removeEventListener('caqdas-bg-sync-changed', this._onBgSyncChanged)
   }
 
@@ -310,23 +324,33 @@ export class CaqdasCloudStatusDrawerWidget extends LitElement {
     const timeLabel = bg.lastPullAt
       ? new Date(bg.lastPullAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
       : ''
+    const statusText =
+      bg.state === 'syncing'
+        ? '🔄 Sincronizando com o GitHub…'
+        : bg.state === 'error'
+          ? `⚠️ ${bg.message}`
+          : bg.state === 'offline-pending'
+            ? `📴 ${bg.message || 'Salvo localmente (aguardando conexão).'}`
+            : bg.state === 'pending'
+              ? `⏳ ${bg.message || 'Salvando alterações no GitHub em instantes…'}`
+              : `✓ ${bg.message || 'Marcações sincronizadas'}${timeLabel ? ` (${timeLabel})` : ''}`
+    const pushNow = Boolean(bg.pending)
     return html`
-      <div class="bg-sync-box ${bg.state === 'error' ? 'error' : ''}">
-        <span>
-          ${bg.state === 'syncing'
-            ? '🔄 Sincronizando marcações em segundo plano…'
-            : bg.state === 'error'
-              ? `⚠️ ${bg.message}`
-              : `✓ ${bg.message || 'Marcações sincronizadas'}${timeLabel ? ` (${timeLabel})` : ''}`}
-        </span>
+      <div class="bg-sync-box ${bg.state}">
+        <span>${statusText}</span>
         <button
           type="button"
           class="bg-sync-btn"
           ?disabled=${bg.state === 'syncing'}
-          title="Buscar projetos, tags e marcações do repositório privado do GitHub"
-          @click=${() => void triggerBackgroundPull({ force: true, reason: 'manual' })}
+          title=${pushNow
+            ? 'Enviar imediatamente as alterações pendentes ao repositório privado do GitHub'
+            : 'Buscar projetos, tags e marcações do repositório privado do GitHub'}
+          @click=${() =>
+            pushNow
+              ? void syncAllConfiguredTargets()
+              : void triggerBackgroundPull({ force: true, reason: 'manual' })}
         >
-          ${bg.state === 'syncing' ? '…' : 'Atualizar'}
+          ${bg.state === 'syncing' ? '…' : pushNow ? 'Enviar agora' : 'Atualizar'}
         </button>
       </div>
     `

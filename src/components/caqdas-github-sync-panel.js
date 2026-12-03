@@ -11,6 +11,7 @@ import {
   pullFromGithub,
   projectFolder
 } from '../services/github-sync-service.js'
+import { getBackgroundSyncState, triggerBackgroundPull } from '../services/background-sync-service.js'
 import '@material/web/icon/icon.js'
 
 const TOKEN_HELP_URL =
@@ -40,7 +41,8 @@ export class CaqdasGithubSyncPanel extends LitElement {
     _tokenDraft: { state: true },
     _busy: { state: true },
     _status: { state: true },
-    _repoInfo: { state: true }
+    _repoInfo: { state: true },
+    _bgSync: { state: true }
   }
 
   static styles = css`
@@ -167,6 +169,26 @@ export class CaqdasGithubSyncPanel extends LitElement {
       overflow-wrap: anywhere;
       word-break: break-word;
     }
+    label.toggle-row {
+      display: flex;
+      flex-direction: row;
+      align-items: flex-start;
+      gap: 8px;
+      margin: 10px 0 4px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      font-weight: 400;
+      font-size: 0.84rem;
+      cursor: pointer;
+    }
+    label.toggle-row input[type='checkbox'] {
+      width: auto;
+      padding: 0;
+      margin: 3px 0 0;
+      flex-shrink: 0;
+    }
     a {
       color: #0969da;
     }
@@ -184,6 +206,7 @@ export class CaqdasGithubSyncPanel extends LitElement {
     this._busy = ''
     this._status = null
     this._repoInfo = null
+    this._bgSync = getBackgroundSyncState()
     this._loadConfig()
   }
 
@@ -192,7 +215,14 @@ export class CaqdasGithubSyncPanel extends LitElement {
     this._onChanged = () => {
       this._cfg = getGithubConfig()
     }
+    this._onBgSyncChanged = (e) => {
+      this._bgSync = e?.detail || getBackgroundSyncState()
+      if (!this._busy && (this._bgSync.state === 'pending' || this._bgSync.state === 'syncing')) {
+        this._status = null
+      }
+    }
     window.addEventListener('caqdas-github-changed', this._onChanged)
+    window.addEventListener('caqdas-bg-sync-changed', this._onBgSyncChanged)
     // Configuração é por usuário: troca de conta recarrega (e esconde o token anterior).
     this._unsubUserData = userData.subscribe(() => {
       this._loadConfig()
@@ -204,6 +234,7 @@ export class CaqdasGithubSyncPanel extends LitElement {
   disconnectedCallback() {
     super.disconnectedCallback()
     window.removeEventListener('caqdas-github-changed', this._onChanged)
+    window.removeEventListener('caqdas-bg-sync-changed', this._onBgSyncChanged)
     this._unsubUserData?.()
   }
 
@@ -250,13 +281,16 @@ export class CaqdasGithubSyncPanel extends LitElement {
       this._repoInfo = info
       if (!info.canWrite) {
         this._status = { kind: 'error', text: `O token lê ${info.fullName}, mas não tem permissão de escrita.` }
-      } else if (!info.private) {
-        this._status = {
-          kind: 'warn',
-          text: `Conectado a ${info.fullName}, mas o repositório é PÚBLICO. Trechos de entrevistas são dados de pesquisa: prefira um repositório privado.`
-        }
       } else {
-        this._status = { kind: 'ok', text: `Conectado a ${info.fullName} (privado). Pronto para sincronizar.` }
+        void triggerBackgroundPull({ force: true, reason: 'test-connected' })
+        if (!info.private) {
+          this._status = {
+            kind: 'warn',
+            text: `Conectado a ${info.fullName}, mas o repositório é PÚBLICO. Trechos de entrevistas são dados de pesquisa: prefira um repositório privado.`
+          }
+        } else {
+          this._status = { kind: 'ok', text: `Conectado a ${info.fullName} (privado). Pronto para sincronizar.` }
+        }
       }
     })
   }
@@ -274,6 +308,12 @@ export class CaqdasGithubSyncPanel extends LitElement {
       const user = authService.getCurrentUser?.()
       const r = await syncWithGithub(user ? { name: user.name || '' } : null)
       const merged = [
+        r.projectUpdated && 'projeto atualizado',
+        r.docsAdded && `${r.docsAdded} doc(s) novo(s)`,
+        r.docsUpdated && `${r.docsUpdated} doc(s) atualizado(s)`,
+        r.codesAdded && `${r.codesAdded} código(s)`,
+        r.categoriesAdded && `${r.categoriesAdded} categoria(s)`,
+        r.memosAdded && `${r.memosAdded} memo(s)`,
         r.added && `${r.added} trecho(s) novo(s) vindos do GitHub`,
         r.updated && `${r.updated} atualizado(s)`,
         r.removed && `${r.removed} removido(s) (excluídos em outro aparelho)`,
@@ -297,7 +337,12 @@ export class CaqdasGithubSyncPanel extends LitElement {
       if (!this.compact) this._save()
       const r = await pullFromGithub()
       const parts = [
-        r.docsAdded && `${r.docsAdded} doc(s)`,
+        r.projectUpdated && 'projeto atualizado',
+        r.docsAdded && `${r.docsAdded} doc(s) novo(s)`,
+        r.docsUpdated && `${r.docsUpdated} doc(s) atualizado(s)`,
+        r.codesAdded && `${r.codesAdded} código(s)`,
+        r.categoriesAdded && `${r.categoriesAdded} categoria(s)`,
+        r.memosAdded && `${r.memosAdded} memo(s)`,
         r.added && `${r.added} trecho(s) novo(s)`,
         r.updated && `${r.updated} atualizado(s)`,
         r.removed && `${r.removed} removido(s)`,
@@ -316,11 +361,23 @@ export class CaqdasGithubSyncPanel extends LitElement {
   }
 
   _renderStatus() {
-    if (!this._status) return nothing
-    return html`<div class="status ${this._status.kind}" role="status">
-      ${this._status.text}
-      ${this._status.link ? html` <a href=${this._status.link} target="_blank" rel="noopener noreferrer">Ver commit ↗</a>` : nothing}
-    </div>`
+    if (this._status) {
+      return html`<div class="status ${this._status.kind}" role="status">
+        ${this._status.text}
+        ${this._status.link ? html` <a href=${this._status.link} target="_blank" rel="noopener noreferrer">Ver commit ↗</a>` : nothing}
+      </div>`
+    }
+    const bg = this._bgSync
+    if (!bg || bg.state === 'idle' || !bg.message) return nothing
+    const kind =
+      bg.state === 'error'
+        ? 'error'
+        : bg.state === 'pending' || bg.state === 'offline-pending'
+          ? 'warn'
+          : bg.state === 'synced'
+            ? 'ok'
+            : 'info'
+    return html`<div class="status ${kind}" role="status">${bg.message}</div>`
   }
 
   _renderCompact() {
@@ -425,6 +482,23 @@ export class CaqdasGithubSyncPanel extends LitElement {
               : nothing}
           </div>`
         : nothing}
+
+      <label class="toggle-row">
+        <input
+          type="checkbox"
+          .checked=${this._cfg.autoSync !== false}
+          @change=${(e) => {
+            this._cfg = saveGithubConfig({ autoSync: e.target.checked })
+          }}
+        />
+        <span>
+          <strong>Sincronização automática em segundo plano</strong>
+          <span class="hint" style="display: block;">
+            Envia alterações de projetos, tags, códigos, memos e trechos alguns segundos após editar e busca novidades ao abrir o app.
+          </span>
+        </span>
+      </label>
+
       ${this._renderStatus()}
 
       <details style="margin-top: 10px;">

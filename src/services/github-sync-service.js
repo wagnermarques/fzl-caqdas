@@ -23,14 +23,25 @@ import { researchStorage, EXCERPT_SCHEMA, GRAPH_SCHEMA } from './storage-service
 import {
   PROJECT_SCHEMA,
   DOCUMENTS_SCHEMA,
-  stableSnapshotJson,
   buildProjectSnapshotFiles,
   applyRemoteProjectSnapshot
 } from './corpus-sync-utils.js'
+import {
+  computeChangedSnapshotEntries,
+  buildAtomicCommitMessage,
+  isRetryableConflictStatus
+} from './github-sync-utils.js'
 
 const CONFIG_KEY = 'github_sync_v1'
 const API = 'https://api.github.com'
-const DEFAULT_CONFIG = Object.freeze({ repo: '', branch: '', token: '', lastSyncAt: '', lastCommitUrl: '' })
+const DEFAULT_CONFIG = Object.freeze({
+  repo: '',
+  branch: '',
+  token: '',
+  autoSync: true,
+  lastSyncAt: '',
+  lastCommitUrl: ''
+})
 
 export { PROJECT_SCHEMA, DOCUMENTS_SCHEMA }
 
@@ -48,13 +59,20 @@ export function saveGithubConfig(patch) {
   next.repo = normalizeRepo(next.repo)
   next.branch = String(next.branch || '').trim()
   next.token = String(next.token || '').trim()
+  next.autoSync = next.autoSync !== false
   userData.setItem(CONFIG_KEY, JSON.stringify(next))
-  window.dispatchEvent(new CustomEvent('caqdas-github-changed', { detail: { ...next, token: next.token ? '***' : '' } }))
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('caqdas-github-changed', { detail: { ...next, token: next.token ? '***' : '' } }))
+  }
   return next
 }
 
 export function isGithubConfigured(cfg = getGithubConfig()) {
   return Boolean(cfg.token && /^[\w.-]+\/[\w.-]+$/.test(cfg.repo))
+}
+
+export function isGithubAutoSyncEnabled(cfg = getGithubConfig()) {
+  return cfg.autoSync !== false
 }
 
 /** Aceita "dono/repo", URL https://github.com/dono/repo(.git) ou git@github.com:dono/repo.git. */
@@ -84,6 +102,7 @@ class GithubError extends Error {
 async function gh(cfg, path, { method = 'GET', body } = {}) {
   const res = await fetch(`${API}${path}`, {
     method,
+    cache: 'no-store',
     headers: {
       Accept: 'application/vnd.github+json',
       Authorization: `Bearer ${cfg.token}`,
@@ -139,18 +158,75 @@ async function readJson(cfg, path) {
   }
 }
 
-async function writeJson(cfg, path, json, previous, message) {
-  if (previous.json && stableSnapshotJson(previous.json) === stableSnapshotJson(json)) return null
+async function writeJson(cfg, path, content, previous, message) {
   const result = await gh(cfg, `/repos/${cfg.repo}/contents/${encodePath(path)}`, {
     method: 'PUT',
     body: {
       message,
-      content: toBase64(`${JSON.stringify(json, null, 2)}\n`),
-      ...(previous.sha ? { sha: previous.sha } : {}),
+      content: toBase64(content),
+      ...(previous?.sha ? { sha: previous.sha } : {}),
       ...(cfg.branch ? { branch: cfg.branch } : {})
     }
   })
   return result?.commit?.html_url || ''
+}
+
+async function commitEntriesAtomically(cfg, entries, message) {
+  let branch = cfg.branch
+  if (!branch) {
+    const repoInfo = await gh(cfg, `/repos/${cfg.repo}`)
+    if (!repoInfo) throw new GithubError(`Repositório ${cfg.repo} não encontrado.`)
+    branch = repoInfo.default_branch || 'main'
+  }
+
+  const ref = await gh(cfg, `/repos/${cfg.repo}/git/ref/heads/${encodePath(branch)}`)
+  const headSha = ref?.object?.sha
+  if (!headSha) return null
+
+  const headCommit = await gh(cfg, `/repos/${cfg.repo}/git/commits/${headSha}`)
+  const baseTreeSha = headCommit?.tree?.sha
+  if (!baseTreeSha) return null
+
+  const blobs = await Promise.all(
+    entries.map((entry) =>
+      gh(cfg, `/repos/${cfg.repo}/git/blobs`, {
+        method: 'POST',
+        body: { content: toBase64(entry.content), encoding: 'base64' }
+      })
+    )
+  )
+
+  const tree = await gh(cfg, `/repos/${cfg.repo}/git/trees`, {
+    method: 'POST',
+    body: {
+      base_tree: baseTreeSha,
+      tree: entries.map((entry, idx) => ({
+        path: entry.path,
+        mode: '100644',
+        type: 'blob',
+        sha: blobs[idx].sha
+      }))
+    }
+  })
+
+  const commit = await gh(cfg, `/repos/${cfg.repo}/git/commits`, {
+    method: 'POST',
+    body: {
+      message,
+      tree: tree.sha,
+      parents: [headSha]
+    }
+  })
+
+  await gh(cfg, `/repos/${cfg.repo}/git/refs/heads/${encodePath(branch)}`, {
+    method: 'PATCH',
+    body: {
+      sha: commit.sha,
+      force: false
+    }
+  })
+
+  return `https://github.com/${cfg.repo}/commit/${commit.sha}`
 }
 
 // --- operações ---------------------------------------------------------------------------
@@ -176,6 +252,8 @@ function buildFiles(author) {
     project,
     projects: researchStorage.getProjects(),
     activeProjectId: researchStorage.getActiveProjectId(),
+    categories: researchStorage.getCategories(),
+    memos: researchStorage.getMemos(),
     documents: researchStorage.getAllDocuments(),
     excerpts: researchStorage.exportExcerpts(),
     grafo: researchStorage.exportExcerptGraph(),
@@ -253,7 +331,8 @@ export async function pullFromGithub() {
 }
 
 /**
- * Sincroniza: baixa e mescla projeto/documentos/trechos/grafo, depois envia os arquivos modificados.
+ * Sincroniza: baixa e mescla projeto/documentos/trechos/grafo, depois envia os arquivos
+ * modificados em 1 único commit atômico (com fallback para repo vazio e retry em conflito).
  * @param {{ name?: string }} [author] quem está gravando (só o nome; o e-mail não vai para o repositório)
  */
 export async function syncWithGithub(author) {
@@ -268,54 +347,86 @@ export async function syncWithGithub(author) {
     grafo: `${folder}/grafo.json`
   }
 
-  const [remoteProjeto, remoteDocs, remoteTrechos, remoteGrafo] = await Promise.all([
-    readJson(cfg, paths.projeto),
-    readJson(cfg, paths.documentos),
-    readJson(cfg, paths.trechos),
-    readJson(cfg, paths.grafo)
-  ])
-  if (userData.scope !== scopeBefore) {
-    throw new GithubError('A conta ativa mudou durante a sincronização.')
-  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const [remoteProjeto, remoteDocs, remoteTrechos, remoteGrafo] = await Promise.all([
+      readJson(cfg, paths.projeto),
+      readJson(cfg, paths.documentos),
+      readJson(cfg, paths.trechos),
+      readJson(cfg, paths.grafo)
+    ])
+    if (userData.scope !== scopeBefore) {
+      throw new GithubError('A conta ativa mudou durante a sincronização.')
+    }
 
-  let applied
-  try {
-    applied = applyRemoteProjectSnapshot({
-      remoteProjeto: remoteProjeto.json,
-      remoteDocs: remoteDocs.json,
-      remoteTrechos: remoteTrechos.json,
-      remoteGrafo: remoteGrafo.json,
-      storage: researchStorage,
-      excerptSchema: EXCERPT_SCHEMA,
-      graphSchema: GRAPH_SCHEMA,
-      labelPrefix: `${folder}/`
-    })
-  } catch (err) {
-    throw new GithubError(err.message)
-  }
+    let applied
+    try {
+      applied = applyRemoteProjectSnapshot({
+        remoteProjeto: remoteProjeto.json,
+        remoteDocs: remoteDocs.json,
+        remoteTrechos: remoteTrechos.json,
+        remoteGrafo: remoteGrafo.json,
+        storage: researchStorage,
+        excerptSchema: EXCERPT_SCHEMA,
+        graphSchema: GRAPH_SCHEMA,
+        labelPrefix: `${folder}/`
+      })
+    } catch (err) {
+      throw new GithubError(err.message)
+    }
 
-  const files = buildFiles(author)
-  const name = files.projeto.project.name || files.projeto.project.id
-  const commits = []
-  // Em sequência: commits paralelos no mesmo branch disputam a referência (409).
-  for (const [key, previous] of [
-    ['projeto', remoteProjeto],
-    ['documentos', remoteDocs],
-    ['trechos', remoteTrechos],
-    ['grafo', remoteGrafo]
-  ]) {
-    const url = await writeJson(cfg, paths[key], files[key], previous, `caqdas: atualiza ${key}.json de "${name}"`)
-    if (url !== null) commits.push(url)
-  }
+    const files = buildFiles(author)
+    const name = files.projeto.project.name || files.projeto.project.id
+    const previousByKey = {
+      projeto: remoteProjeto,
+      documentos: remoteDocs,
+      trechos: remoteTrechos,
+      grafo: remoteGrafo
+    }
+    const changedEntries = computeChangedSnapshotEntries(files, previousByKey, paths)
 
-  const lastCommitUrl = commits.filter(Boolean).at(-1) || getGithubConfig().lastCommitUrl
-  saveGithubConfig({ lastSyncAt: new Date().toISOString(), lastCommitUrl })
-  return {
-    ...applied,
-    pushed: commits.length,
-    folder,
-    excerptCount: files.trechos.excerpts.length,
-    relationCount: files.grafo.relations.length,
-    lastCommitUrl
+    let commitUrl = ''
+    let commitCount = 0
+    if (changedEntries.length > 0) {
+      const message = buildAtomicCommitMessage(changedEntries, name)
+      try {
+        const atomicUrl = await commitEntriesAtomically(cfg, changedEntries, message)
+        if (atomicUrl) {
+          commitUrl = atomicUrl
+          commitCount = 1
+        } else {
+          // Fallback para repositório recém-criado sem nenhum commit/ref inicial.
+          const fallbackUrls = []
+          for (const entry of changedEntries) {
+            const url = await writeJson(
+              cfg,
+              entry.path,
+              entry.content,
+              entry.previous,
+              `caqdas: atualiza ${entry.key}.json de "${name}"`
+            )
+            if (url) fallbackUrls.push(url)
+          }
+          commitUrl = fallbackUrls.at(-1) || ''
+          commitCount = fallbackUrls.length
+        }
+      } catch (err) {
+        if (attempt === 0 && isRetryableConflictStatus(err?.status)) {
+          continue
+        }
+        throw err
+      }
+    }
+
+    const lastCommitUrl = commitUrl || getGithubConfig().lastCommitUrl
+    saveGithubConfig({ lastSyncAt: new Date().toISOString(), lastCommitUrl })
+    return {
+      ...applied,
+      pushed: changedEntries.length,
+      commitCount,
+      folder,
+      excerptCount: files.trechos.excerpts.length,
+      relationCount: files.grafo.relations.length,
+      lastCommitUrl
+    }
   }
 }

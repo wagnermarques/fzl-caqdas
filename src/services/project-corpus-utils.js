@@ -165,7 +165,19 @@ export function findHiddenGraphDocsForProject({
 }
 
 /**
- * Mescla lista de projetos locais e remotos por `id` (mantendo o `updatedAt` mais recente).
+ * Retorna true se o projeto ainda estiver com o estado padrão inicial sem nenhuma edição real.
+ */
+export function isUntouchedDefaultProject(proj) {
+  if (!proj || proj.id !== DEFAULT_PROJECT_ID) return false
+  const name = String(proj.name || '').trim()
+  const desc = String(proj.description || '').trim()
+  const hasTags = Array.isArray(proj.filterTags) && proj.filterTags.length > 0
+  return (!name || name === DEFAULT_PROJECT_NAME) && !desc && !hasTags
+}
+
+/**
+ * Mescla lista de projetos locais e remotos por `id` (mantendo o `updatedAt` mais recente,
+ * ou adotando alterações remotas quando o projeto padrão local nunca foi editado).
  */
 export function mergeRemoteProjects(localProjects = [], remoteProjects = []) {
   const byId = new Map()
@@ -182,7 +194,10 @@ export function mergeRemoteProjects(localProjects = [], remoteProjects = []) {
     if (!existing) {
       byId.set(incoming.id, incoming)
       added++
-    } else if (String(incoming.updatedAt) > String(existing.updatedAt)) {
+    } else if (
+      String(incoming.updatedAt) > String(existing.updatedAt) ||
+      (isUntouchedDefaultProject(existing) && !isUntouchedDefaultProject(incoming))
+    ) {
       byId.set(incoming.id, incoming)
       updated++
     }

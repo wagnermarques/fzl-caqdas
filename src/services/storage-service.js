@@ -7,7 +7,7 @@ import {
   normalizeExcerptGraph,
   mergeExcerptGraphs
 } from './excerpt-graph-utils.js'
-import { mergeRemoteDocuments, mergeRemoteCodes } from './corpus-sync-utils.js'
+import { mergeRemoteDocuments, mergeRemoteCodes, mergeRemoteCategories, mergeRemoteMemos } from './corpus-sync-utils.js'
 import { DEFAULT_NOTEBOOK_NAME, sanitizeNotebookName } from './notebook-utils.js'
 import {
   DEFAULT_PROJECT_ID,
@@ -429,7 +429,7 @@ class ResearchStorageService {
     }
     const fresh = JSON.parse(JSON.stringify(INITIAL_RESEARCH_DATA))
     this._ensureProjectsModel(fresh)
-    this._saveData(fresh)
+    this._saveData(fresh, { localMutation: false })
     return fresh
   }
 
@@ -501,9 +501,14 @@ class ResearchStorageService {
     return cfg.provider || 'local'
   }
 
-  _saveData(data) {
+  _saveData(data, { localMutation = true } = {}) {
     userData.setItem(STORAGE_KEY, JSON.stringify(data))
-    window.dispatchEvent(new CustomEvent('caqdas-data-changed', { detail: data }))
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('caqdas-data-changed', { detail: data }))
+      if (localMutation) {
+        window.dispatchEvent(new CustomEvent('caqdas-local-mutation', { detail: { at: Date.now() } }))
+      }
+    }
   }
 
   getCloudSyncConfig() {
@@ -981,7 +986,6 @@ class ResearchStorageService {
     const docs = this.getAllDocuments()
     const excerpts = this.getAllExcerpts({ ignoreProjectFilter: true })
     const usedDocs = new Set(excerpts.map((e) => e.docId))
-    const usedCodes = new Set(excerpts.map((e) => e.codeId).filter(Boolean))
     const project = this.getProject() || {}
     const graph = this.getExcerptGraph()
     return {
@@ -1007,7 +1011,6 @@ class ResearchStorageService {
             : {})
         })),
       codes: this.getCodes()
-        .filter((c) => usedCodes.has(c.id))
         .map((c) => ({ id: c.id, name: c.name, color: c.color, categoryId: c.categoryId || null })),
       excerpts,
       deleted: this.getDeletedExcerpts(),
@@ -1040,6 +1043,9 @@ class ResearchStorageService {
           changed = true
         }
       }
+      if (changed) {
+        this._ensureProjectsModel(this._data)
+      }
     }
 
     if (remoteProject && typeof remoteProject === 'object') {
@@ -1055,15 +1061,30 @@ class ResearchStorageService {
         current.description = String(remoteProject.description)
         changed = true
       }
-      if (Array.isArray(remoteProject.filterTags) && (!Array.isArray(current.filterTags) || current.filterTags.length === 0)) {
+      if (
+        Array.isArray(remoteProject.filterTags) &&
+        remoteProject.filterTags.length > 0 &&
+        (!Array.isArray(current.filterTags) || current.filterTags.length === 0)
+      ) {
         current.filterTags = normalizeTagList(remoteProject.filterTags)
+        if (remoteProject.filterMode === 'all' || remoteProject.filterMode === 'any') {
+          current.filterMode = remoteProject.filterMode
+        }
+        changed = true
+      }
+      if (
+        typeof remoteProject.updatedAt === 'string' &&
+        remoteProject.updatedAt &&
+        (!current.updatedAt || remoteProject.updatedAt > current.updatedAt)
+      ) {
+        current.updatedAt = remoteProject.updatedAt
         changed = true
       }
     }
 
     if (changed) {
       this._ensureProjectsModel(this._data)
-      this._saveData(this._data)
+      this._saveData(this._data, { localMutation: false })
       window.dispatchEvent(new CustomEvent('caqdas-project-changed', { detail: this._data.project }))
     }
     return changed
@@ -1079,12 +1100,36 @@ class ResearchStorageService {
     })
     if (res.added > 0 || res.updated > 0) {
       this._data.documents = res.documents
-      this._saveData(this._data)
+      this._saveData(this._data, { localMutation: false })
       for (const doc of res.addedDocs) {
         if (doc.googleDriveFileId) void this._linkRemoteOf(doc)
       }
     }
     return { added: res.added, updated: res.updated }
+  }
+
+  /**
+   * Restaura categorias criadas em outro dispositivo sem sobrescrever categorias locais.
+   */
+  importRemoteCategories(remoteCategories) {
+    const res = mergeRemoteCategories(this.getCategories(), remoteCategories)
+    if (res.added > 0) {
+      this._data.categories = res.categories
+      this._saveData(this._data, { localMutation: false })
+    }
+    return { added: res.added }
+  }
+
+  /**
+   * Restaura memos analíticos criados em outro dispositivo sem sobrescrever memos locais.
+   */
+  importRemoteMemos(remoteMemos) {
+    const res = mergeRemoteMemos(this.getMemos(), remoteMemos)
+    if (res.added > 0) {
+      this._data.memos = res.memos
+      this._saveData(this._data, { localMutation: false })
+    }
+    return { added: res.added }
   }
 
   /**
@@ -1161,7 +1206,7 @@ class ResearchStorageService {
       }
     }
     if (result.added || result.updated || result.removed || tombstonesChanged || graphChanged || result.codesAdded) {
-      this._saveData(this._data)
+      this._saveData(this._data, { localMutation: false })
     }
     return result
   }
@@ -1284,7 +1329,7 @@ class ResearchStorageService {
     const merged = mergeExcerptGraphs(this._data.excerptGraph, payload)
     if (merged.changed) {
       this._data.excerptGraph = merged.graph
-      this._saveData(this._data)
+      this._saveData(this._data, { localMutation: false })
     }
     return { added: merged.added, updated: merged.updated, removed: merged.removed }
   }

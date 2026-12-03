@@ -9,7 +9,8 @@ import {
   filterDocumentsForProject,
   collectAllTags,
   findHiddenGraphDocsForProject,
-  mergeRemoteProjects
+  mergeRemoteProjects,
+  isUntouchedDefaultProject
 } from '../src/services/project-corpus-utils.js'
 
 test('normalizeTagLabel, tagKey e normalizeTagList normalizam acentos, caixa e duplicatas', () => {
@@ -101,4 +102,38 @@ test('mergeRemoteProjects mescla projetos por id mantendo o updatedAt mais recen
   assert.equal(res.updated, 1)
   assert.equal(res.projects.find((p) => p.id === 'p1').name, 'Remoto Novo')
   assert.deepEqual(res.projects.find((p) => p.id === 'p1').filterTags, ['a', 'c'])
+})
+
+test('mergeRemoteProjects substitui proj-default intocado pelo remoto mesmo com timestamp local mais novo', () => {
+  const untouchedLocal = {
+    id: 'proj-default',
+    name: 'Meu Projeto de Pesquisa',
+    description: '',
+    filterTags: [],
+    updatedAt: '2026-12-03T18:45:00.000Z'
+  }
+  assert.equal(isUntouchedDefaultProject(untouchedLocal), true)
+  assert.equal(
+    isUntouchedDefaultProject({ ...untouchedLocal, filterTags: ['Edu'] }),
+    false
+  )
+
+  const remoteEdited = {
+    id: 'proj-default',
+    name: 'RevLit Permanencia EE',
+    description: 'RevLit Permanencia EE',
+    filterTags: ['Edu', 'Inclusao'],
+    updatedAt: '2026-11-30T02:13:00.945Z'
+  }
+  const res = mergeRemoteProjects([untouchedLocal], [remoteEdited])
+  assert.equal(res.updated, 1)
+  assert.equal(res.projects[0].name, 'RevLit Permanencia EE')
+  assert.deepEqual(res.projects[0].filterTags, ['Edu', 'Inclusao'])
+  assert.equal(res.projects[0].updatedAt, '2026-11-30T02:13:00.945Z')
+
+  // Se o projeto padrão local também tiver sido editado depois, o mais recente vence normalmente
+  const touchedLocal = { ...untouchedLocal, name: 'Local Editado', updatedAt: '2026-12-03T19:00:00.000Z' }
+  const resTouched = mergeRemoteProjects([touchedLocal], [remoteEdited])
+  assert.equal(resTouched.updated, 0)
+  assert.equal(resTouched.projects[0].name, 'Local Editado')
 })

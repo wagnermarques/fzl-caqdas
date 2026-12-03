@@ -594,8 +594,8 @@ export class CaqdasSourcesView extends LitElement {
   }
 
   _loadDocs() {
-    this.allDocuments = researchStorage.getAllDocuments()
-    this.projectDocuments = researchStorage.getDocuments()
+    this.allDocuments = [...researchStorage.getAllDocuments()]
+    this.projectDocuments = [...researchStorage.getDocuments()]
     this.documents = this.showAllRepositoryDocs ? this.allDocuments : this.projectDocuments
     if (this.selectedDocForReading) {
       this.selectedDocForReading = this.allDocuments.find((d) => d.id === this.selectedDocForReading.id) || null

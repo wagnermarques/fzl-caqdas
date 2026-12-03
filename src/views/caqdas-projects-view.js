@@ -317,6 +317,7 @@ export class CaqdasProjectsView extends LitElement {
     this.syncBusy = false
     this.needsGithubConfig = false
     this.lastCommitUrl = ''
+    this._formDirty = false
   }
 
   connectedCallback() {
@@ -334,14 +335,20 @@ export class CaqdasProjectsView extends LitElement {
   }
 
   _reload() {
-    this.projects = researchStorage.getProjects()
+    this.projects = [...researchStorage.getProjects()]
     this.activeProjectId = researchStorage.getActiveProjectId()
-    this.allDocuments = researchStorage.getAllDocuments()
-    this.allTags = researchStorage.getAllTags()
-    if (!this.editingId && this.projects.length > 0) {
+    this.allDocuments = [...researchStorage.getAllDocuments()]
+    this.allTags = [...researchStorage.getAllTags()]
+    if (this.projects.length > 0) {
       const active = this.projects.find((p) => p.id === this.activeProjectId) || this.projects[0]
-      this._startEdit(active)
+      if (!this.editingId) {
+        this._startEdit(active)
+      } else if (this.editingId !== '__new__' && !this._formDirty) {
+        const target = this.projects.find((p) => p.id === this.editingId) || active
+        this._startEdit(target)
+      }
     }
+    this.requestUpdate()
   }
 
   _startNew() {
@@ -352,6 +359,7 @@ export class CaqdasProjectsView extends LitElement {
     this.formFilterMode = 'any'
     this.tagDraft = ''
     this.statusMessage = ''
+    this._formDirty = false
   }
 
   _startEdit(project) {
@@ -362,18 +370,21 @@ export class CaqdasProjectsView extends LitElement {
     this.formFilterTags = [...(project.filterTags || [])]
     this.formFilterMode = project.filterMode === 'all' ? 'all' : 'any'
     this.tagDraft = ''
+    this._formDirty = false
   }
 
   _addTagToForm(rawTag) {
     const clean = String(rawTag ?? this.tagDraft).trim()
     if (!clean) return
     this.formFilterTags = normalizeTagList([...this.formFilterTags, clean])
+    this._formDirty = true
     if (rawTag === undefined) this.tagDraft = ''
   }
 
   _removeTagFromForm(tag) {
     const key = tagKey(tag)
     this.formFilterTags = this.formFilterTags.filter((t) => tagKey(t) !== key)
+    this._formDirty = true
   }
 
   _handleTagKeydown(e) {
@@ -414,6 +425,7 @@ export class CaqdasProjectsView extends LitElement {
       }
     }
 
+    this._formDirty = false
     this.syncBusy = true
     this.needsGithubConfig = false
     this.lastCommitUrl = ''
@@ -570,6 +582,7 @@ export class CaqdasProjectsView extends LitElement {
               .value=${this.formName}
               @input=${(e) => {
                 this.formName = e.target.value
+                this._formDirty = true
               }}
             />
           </div>
@@ -583,6 +596,7 @@ export class CaqdasProjectsView extends LitElement {
               .value=${this.formDescription}
               @input=${(e) => {
                 this.formDescription = e.target.value
+                this._formDirty = true
               }}
             ></textarea>
           </div>
@@ -594,6 +608,7 @@ export class CaqdasProjectsView extends LitElement {
               .value=${this.formFilterMode}
               @change=${(e) => {
                 this.formFilterMode = e.target.value === 'all' ? 'all' : 'any'
+                this._formDirty = true
               }}
             >
               <option value="any">Qualquer uma das tags (OU — recomendado)</option>

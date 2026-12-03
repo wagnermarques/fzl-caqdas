@@ -98,8 +98,8 @@ export class CaqdasHomeView extends LitElement {
   }
 
   _loadMetrics() {
-    this.project = researchStorage.getProject()
-    this.projects = researchStorage.getProjects()
+    this.project = { ...(researchStorage.getProject() || {}) }
+    this.projects = [...researchStorage.getProjects()]
     this.totalDocsCount = researchStorage.getAllDocuments().length
     const docs = researchStorage.getDocuments()
     const codes = researchStorage.getCodes()
@@ -109,6 +109,7 @@ export class CaqdasHomeView extends LitElement {
     this.codesCount = codes.length
     this.quotesCount = docs.reduce((acc, d) => acc + (d.quotations?.length || 0), 0)
     this.memosCount = memos.length
+    this.requestUpdate()
   }
 
   render() {

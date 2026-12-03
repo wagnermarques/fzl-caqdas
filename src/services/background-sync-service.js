@@ -1,8 +1,16 @@
 import { authService } from 'fzl-fund-appshell--lit'
 import { userData } from './user-data-service.js'
-import { getGithubConfig, isGithubConfigured, pullFromGithub, syncWithGithub } from './github-sync-service.js'
+import {
+  getGithubConfig,
+  isGithubConfigured,
+  isGithubAutoSyncEnabled,
+  pullFromGithub,
+  syncWithGithub
+} from './github-sync-service.js'
+import { fingerprintToken } from './github-sync-utils.js'
 
-const AUTO_COOLDOWN_MS = 60_000
+const AUTO_COOLDOWN_MS = 15_000
+const AUTO_PUSH_DEBOUNCE_MS = 5_000
 
 let bgState = {
   state: 'idle',
@@ -10,7 +18,8 @@ let bgState = {
   lastPullAt: '',
   summary: null,
   error: '',
-  scope: ''
+  scope: '',
+  pending: false
 }
 
 let started = false
@@ -19,6 +28,9 @@ let lastAttemptAt = 0
 let lastKnownScope = ''
 let lastGithubSignature = ''
 let isPulling = false
+let hasPendingLocalChanges = false
+let pushDebounceTimer = null
+let mutationGeneration = 0
 
 function emitState(patch) {
   bgState = { ...bgState, ...patch }
@@ -31,23 +43,38 @@ export function getBackgroundSyncState() {
   return { ...bgState }
 }
 
-/**
- * Executa sincronização completa (pull + push dos JSONs: projeto, documentos/tags, trechos e grafo)
- * exclusivamente no repositório privado do GitHub configurado pelo usuário.
- * Google Drive e OneDrive armazenam apenas os arquivos do corpus.
- */
-export async function syncAllConfiguredTargets() {
+function clearPushDebounce() {
+  if (pushDebounceTimer !== null) {
+    clearTimeout(pushDebounceTimer)
+    pushDebounceTimer = null
+  }
+}
+
+function scheduleAutoPush(delayMs = AUTO_PUSH_DEBOUNCE_MS) {
+  clearPushDebounce()
+  pushDebounceTimer = setTimeout(() => {
+    pushDebounceTimer = null
+    if (hasPendingLocalChanges && isGithubConfigured() && isGithubAutoSyncEnabled()) {
+      void syncAllConfiguredTargets()
+    }
+  }, delayMs)
+}
+
+async function executeSyncAllTargets() {
+  clearPushDebounce()
   await userData.whenReady()
   const scope = userData.scope
   const cfg = getGithubConfig()
 
   if (!isGithubConfigured(cfg)) {
-    const msg =
-      'Dados salvos localmente. Configure o repositório privado do GitHub em Persistência & Sincronização para sincronizar projetos, tags e marcações entre aparelhos.'
+    const msg = hasPendingLocalChanges
+      ? 'Alterações salvas localmente. Configure o GitHub em Persistência para sincronizar entre aparelhos.'
+      : 'Dados salvos localmente. Configure o repositório privado do GitHub em Persistência & Sincronização para sincronizar projetos, tags e marcações entre aparelhos.'
     emitState({
       state: 'unconfigured',
       message: msg,
       error: '',
+      pending: hasPendingLocalChanges,
       scope
     })
     return {
@@ -60,10 +87,32 @@ export async function syncAllConfiguredTargets() {
     }
   }
 
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const msg = 'Salvo localmente — será enviado ao GitHub quando a conexão voltar.'
+    emitState({
+      state: 'offline-pending',
+      message: msg,
+      error: '',
+      pending: hasPendingLocalChanges,
+      scope
+    })
+    return {
+      ok: false,
+      unconfigured: false,
+      localOnly: true,
+      offline: true,
+      targets: [],
+      errors: [],
+      message: msg
+    }
+  }
+
+  const genBefore = mutationGeneration
   emitState({
     state: 'syncing',
     message: `Sincronizando projeto, tags e marcações com ${cfg.repo}…`,
     error: '',
+    pending: hasPendingLocalChanges,
     scope
   })
 
@@ -72,17 +121,24 @@ export async function syncAllConfiguredTargets() {
   isPulling = true
   try {
     const res = await syncWithGithub(user ? { name: user.name || '' } : undefined)
+    const stillDirty = mutationGeneration !== genBefore
+    hasPendingLocalChanges = stillDirty
     const msg = res?.pushed
       ? `Sincronizado com GitHub (${cfg.repo}): ${res.pushed} arquivo(s) enviado(s).`
       : `Já em dia com GitHub (${cfg.repo}).`
 
     emitState({
-      state: 'synced',
-      message: msg,
+      state: stillDirty ? 'pending' : 'synced',
+      message: stillDirty ? 'Novas alterações locais aguardando envio ao GitHub…' : msg,
       lastPullAt: new Date().toISOString(),
+      pending: stillDirty,
       error: '',
       scope
     })
+
+    if (stillDirty && isGithubAutoSyncEnabled()) {
+      scheduleAutoPush()
+    }
 
     return {
       ok: true,
@@ -95,10 +151,12 @@ export async function syncAllConfiguredTargets() {
     }
   } catch (err) {
     const msg = err?.message || String(err)
+    hasPendingLocalChanges = true
     emitState({
       state: 'error',
       message: `Não foi possível sincronizar com o GitHub: ${msg}`,
       error: msg,
+      pending: true,
       scope
     })
     return {
@@ -114,9 +172,24 @@ export async function syncAllConfiguredTargets() {
   }
 }
 
+/**
+ * Executa sincronização completa (pull + push atômico dos JSONs: projeto, documentos/tags, trechos e grafo)
+ * exclusivamente no repositório privado do GitHub configurado pelo usuário.
+ * Serializa chamadas com qualquer operação de pull/push em andamento.
+ */
+export function syncAllConfiguredTargets() {
+  clearPushDebounce()
+  const prev = inflightPromise ? inflightPromise.catch(() => null) : Promise.resolve()
+  const task = prev.then(() => executeSyncAllTargets()).finally(() => {
+    if (inflightPromise === task) inflightPromise = null
+  })
+  inflightPromise = task
+  return task
+}
+
 function currentGithubSignature() {
   const cfg = getGithubConfig()
-  return `${userData.scope}|${cfg.repo}|${Boolean(cfg.token)}`
+  return `${userData.scope}|${cfg.repo}|${cfg.branch || ''}|${fingerprintToken(cfg.token)}`
 }
 
 function formatSyncMessage(ghRes) {
@@ -128,7 +201,12 @@ function formatSyncMessage(ghRes) {
   }
 
   const parts = [
-    ghRes.docsAdded && `${ghRes.docsAdded} documento(s)`,
+    ghRes.projectUpdated && 'projeto atualizado',
+    ghRes.docsAdded && `${ghRes.docsAdded} doc(s) novo(s)`,
+    ghRes.docsUpdated && `${ghRes.docsUpdated} doc(s) atualizado(s)`,
+    ghRes.codesAdded && `${ghRes.codesAdded} código(s)`,
+    ghRes.categoriesAdded && `${ghRes.categoriesAdded} categoria(s)`,
+    ghRes.memosAdded && `${ghRes.memosAdded} memo(s)`,
     ghRes.added && `${ghRes.added} marcação(ões) nova(s)`,
     ghRes.updated && `${ghRes.updated} atualizada(s)`,
     ghRes.removed && `${ghRes.removed} removida(s)`,
@@ -148,9 +226,12 @@ async function runPull({ force = false } = {}) {
   if (!isGithubConfigured()) {
     emitState({
       state: 'unconfigured',
-      message: 'Configure o repositório privado do GitHub para sincronizar projetos, tags e marcações.',
+      message: hasPendingLocalChanges
+        ? 'Alterações salvas localmente. Configure o GitHub em Persistência para sincronizar entre aparelhos.'
+        : 'Configure o repositório privado do GitHub para sincronizar projetos, tags e marcações.',
       summary: null,
       error: '',
+      pending: hasPendingLocalChanges,
       scope
     })
     return { skipped: true, reason: 'unconfigured' }
@@ -170,6 +251,7 @@ async function runPull({ force = false } = {}) {
     state: 'syncing',
     message: 'Buscando projetos, tags e marcações no GitHub…',
     error: '',
+    pending: hasPendingLocalChanges,
     scope
   })
 
@@ -185,6 +267,7 @@ async function runPull({ force = false } = {}) {
         state: 'error',
         message: `Não foi possível sincronizar com o GitHub: ${msg}`,
         error: msg,
+        pending: hasPendingLocalChanges,
         scope
       })
       return { error: msg }
@@ -196,7 +279,12 @@ async function runPull({ force = false } = {}) {
 
     const summary = {
       found: Boolean(ghRes?.found),
+      projectUpdated: Boolean(ghRes?.projectUpdated),
       docsAdded: ghRes?.docsAdded || 0,
+      docsUpdated: ghRes?.docsUpdated || 0,
+      codesAdded: ghRes?.codesAdded || 0,
+      categoriesAdded: ghRes?.categoriesAdded || 0,
+      memosAdded: ghRes?.memosAdded || 0,
       added: ghRes?.added || 0,
       updated: ghRes?.updated || 0,
       removed: ghRes?.removed || 0,
@@ -206,10 +294,13 @@ async function runPull({ force = false } = {}) {
     }
 
     emitState({
-      state: 'synced',
-      message: formatSyncMessage(ghRes),
+      state: hasPendingLocalChanges ? 'pending' : 'synced',
+      message: hasPendingLocalChanges
+        ? 'Dados trazidos do GitHub; alterações locais aguardando envio…'
+        : formatSyncMessage(ghRes),
       lastPullAt: new Date().toISOString(),
       summary,
+      pending: hasPendingLocalChanges,
       error: '',
       scope
     })
@@ -235,9 +326,63 @@ export function triggerBackgroundPull({ force = false, reason = 'manual' } = {})
   return task
 }
 
+function handleLocalMutation() {
+  if (isPulling) return
+  mutationGeneration++
+  hasPendingLocalChanges = true
+  const scope = userData.scope
+  const cfg = getGithubConfig()
+
+  if (!isGithubConfigured(cfg)) {
+    clearPushDebounce()
+    emitState({
+      state: 'unconfigured',
+      pending: true,
+      message: 'Alterações salvas localmente. Configure o GitHub em Persistência para sincronizar entre aparelhos.',
+      error: '',
+      scope
+    })
+    return
+  }
+
+  if (!isGithubAutoSyncEnabled(cfg)) {
+    clearPushDebounce()
+    emitState({
+      state: 'pending',
+      pending: true,
+      message: 'Alterações locais pendentes (auto-sync pausado).',
+      error: '',
+      scope
+    })
+    return
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    clearPushDebounce()
+    emitState({
+      state: 'offline-pending',
+      pending: true,
+      message: 'Salvo localmente — será enviado ao GitHub quando a conexão voltar.',
+      error: '',
+      scope
+    })
+    return
+  }
+
+  emitState({
+    state: 'pending',
+    pending: true,
+    message: 'Salvando alterações no GitHub em instantes…',
+    error: '',
+    scope
+  })
+  scheduleAutoPush()
+}
+
 /**
- * Inicia a sincronização automática em background com o repositório privado do GitHub
- * ao abrir o aplicativo, autenticar/trocar de conta, configurar o GitHub ou voltar à aba.
+ * Inicia a sincronização automática em background com o repositório privado do GitHub:
+ * - pull automático ao abrir, trocar conta/token, voltar à aba ou reconectar;
+ * - auto-push com debounce (5 s) após edições locais de projeto, tags, códigos, trechos ou grafo.
  */
 export function startBackgroundSync() {
   if (started || typeof window === 'undefined') return
@@ -250,6 +395,9 @@ export function startBackgroundSync() {
     if (nextScope === lastKnownScope) return
     lastKnownScope = nextScope
     lastGithubSignature = currentGithubSignature()
+    clearPushDebounce()
+    hasPendingLocalChanges = false
+    mutationGeneration = 0
     lastAttemptAt = 0
     void triggerBackgroundPull({ force: true, reason: 'scope-change' })
   })
@@ -263,23 +411,74 @@ export function startBackgroundSync() {
   })
 
   window.addEventListener('caqdas-github-changed', () => {
+    const cfg = getGithubConfig()
     const nextSig = currentGithubSignature()
-    if (nextSig === lastGithubSignature) return
-    lastGithubSignature = nextSig
-    lastAttemptAt = 0
-    void triggerBackgroundPull({ force: true, reason: 'config-saved' })
+    if (nextSig !== lastGithubSignature) {
+      lastGithubSignature = nextSig
+      lastAttemptAt = 0
+      void triggerBackgroundPull({ force: true, reason: 'config-saved' })
+      if (hasPendingLocalChanges && isGithubConfigured(cfg) && isGithubAutoSyncEnabled(cfg)) {
+        scheduleAutoPush(1500)
+      }
+      return
+    }
+    if (!isGithubAutoSyncEnabled(cfg)) {
+      clearPushDebounce()
+      if (hasPendingLocalChanges) {
+        emitState({
+          state: 'pending',
+          pending: true,
+          message: 'Alterações locais pendentes (auto-sync pausado).',
+          error: '',
+          scope: userData.scope
+        })
+      }
+    } else if (hasPendingLocalChanges && isGithubConfigured(cfg)) {
+      emitState({
+        state: 'pending',
+        pending: true,
+        message: 'Salvando alterações no GitHub em instantes…',
+        error: '',
+        scope: userData.scope
+      })
+      scheduleAutoPush(1000)
+    }
   })
+
+  window.addEventListener('caqdas-local-mutation', handleLocalMutation)
 
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        if (hasPendingLocalChanges && isGithubConfigured() && isGithubAutoSyncEnabled()) {
+          clearPushDebounce()
+          void syncAllConfiguredTargets()
+        }
+        return
+      }
       if (document.visibilityState === 'visible') {
-        void triggerBackgroundPull({ force: false, reason: 'visibility' })
+        if (hasPendingLocalChanges && isGithubConfigured() && isGithubAutoSyncEnabled()) {
+          void syncAllConfiguredTargets()
+        } else {
+          void triggerBackgroundPull({ force: false, reason: 'visibility' })
+        }
       }
     })
   }
 
+  window.addEventListener('pagehide', () => {
+    if (hasPendingLocalChanges && isGithubConfigured() && isGithubAutoSyncEnabled()) {
+      clearPushDebounce()
+      void syncAllConfiguredTargets()
+    }
+  })
+
   window.addEventListener('online', () => {
-    void triggerBackgroundPull({ force: false, reason: 'online' })
+    if (hasPendingLocalChanges && isGithubConfigured() && isGithubAutoSyncEnabled()) {
+      void syncAllConfiguredTargets()
+    } else {
+      void triggerBackgroundPull({ force: false, reason: 'online' })
+    }
   })
 
   void triggerBackgroundPull({ force: true, reason: 'startup' })

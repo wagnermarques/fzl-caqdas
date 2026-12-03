@@ -3,8 +3,11 @@ import assert from 'node:assert/strict'
 import {
   inferExtension,
   inferDocType,
+  hasOnlyDefaultTags,
   mergeRemoteDocuments,
   mergeRemoteCodes,
+  mergeRemoteCategories,
+  mergeRemoteMemos,
   buildProjectSnapshotFiles,
   applyRemoteProjectSnapshot,
   stableSnapshotJson
@@ -296,5 +299,99 @@ describe('corpus-sync-utils', () => {
     assert.equal(capturedMeta.activeId, 'proj-evasao')
     assert.equal(capturedMeta.allP.length, 2)
     assert.deepEqual(capturedMeta.p.filterTags, ['evasao', 'pne'])
+  })
+
+  it('rescues custom tags over default tags, preserves tagsUpdatedAt on stubs, and syncs categories/memos', () => {
+    assert.equal(hasOnlyDefaultTags(['nuvem', 'pdf'], 'pdf'), true)
+    assert.equal(hasOnlyDefaultTags(['nuvem', 'pdf', 'Edu'], 'pdf'), false)
+
+    const merged = mergeRemoteDocuments(
+      [{ id: 'doc-1', title: 'Artigo.pdf', type: 'pdf', tags: ['nuvem', 'pdf'] }],
+      [
+        {
+          id: 'doc-1',
+          title: 'Artigo.pdf',
+          type: 'pdf',
+          tags: ['nuvem', 'pdf', 'Edu', 'Inclusao']
+        },
+        {
+          id: 'doc-2',
+          title: 'Novo.pdf',
+          type: 'pdf',
+          tags: ['nuvem', 'pdf', 'MetQualitativa'],
+          tagsUpdatedAt: '2026-12-03T10:00:00.000Z'
+        }
+      ]
+    )
+    assert.equal(merged.updated, 1)
+    assert.equal(merged.added, 1)
+    assert.deepEqual(merged.documents.find((d) => d.id === 'doc-1').tags, ['nuvem', 'pdf', 'Edu', 'Inclusao'])
+    assert.equal(merged.documents.find((d) => d.id === 'doc-2').tagsUpdatedAt, '2026-12-03T10:00:00.000Z')
+
+    // Reaplicar exatamente o mesmo estado remoto não dispara updated falso
+    const noop = mergeRemoteDocuments(merged.documents, [
+      {
+        id: 'doc-2',
+        title: 'Novo.pdf',
+        type: 'pdf',
+        tags: ['nuvem', 'pdf', 'MetQualitativa'],
+        tagsUpdatedAt: '2026-12-03T10:00:00.000Z'
+      }
+    ])
+    assert.equal(noop.updated, 0)
+
+    const catRes = mergeRemoteCategories(
+      [{ id: 'cat-1', name: 'Local', color: '#111111' }],
+      [
+        { id: 'cat-1', name: 'Outro Nome', color: '#999999' },
+        { id: 'cat-2', name: 'Permanência', color: '#006a6a' }
+      ]
+    )
+    assert.equal(catRes.added, 1)
+    assert.equal(catRes.categories[0].name, 'Local')
+    assert.equal(catRes.categories[1].name, 'Permanência')
+
+    const memoRes = mergeRemoteMemos(
+      [{ id: 'm1', title: 'Nota 1', content: 'Local' }],
+      [
+        { id: 'm1', title: 'Nota 1', content: 'Sobrescrever?' },
+        { id: 'm2', title: 'Nota 2', content: 'Reflexão remota' }
+      ]
+    )
+    assert.equal(memoRes.added, 1)
+    assert.equal(memoRes.memos[0].content, 'Local')
+    assert.equal(memoRes.memos[1].title, 'Nota 2')
+
+    const snapshot = buildProjectSnapshotFiles({
+      project: { id: 'proj-default', name: 'Pesquisa', updatedAt: '2026-12-03T12:00:00.000Z' },
+      categories: catRes.categories,
+      memos: memoRes.memos,
+      documents: [{ id: 'doc-1', title: 'Artigo.pdf', tags: ['Edu'], quotations: [] }],
+      excerpts: { schema: 'caqdas-trechos/v1', documents: [], excerpts: [] },
+      grafo: { schema: 'caqdas-grafo/v1', nodes: {}, relations: [], deleted: [] }
+    })
+    assert.equal(snapshot.projeto.project.updatedAt, '2026-12-03T12:00:00.000Z')
+    assert.equal(snapshot.projeto.categories.length, 2)
+    assert.equal(snapshot.projeto.memos.length, 2)
+
+    const applied = applyRemoteProjectSnapshot({
+      remoteProjeto: snapshot.projeto,
+      remoteDocs: snapshot.documentos,
+      remoteTrechos: snapshot.trechos,
+      remoteGrafo: snapshot.grafo,
+      storage: {
+        importProjectMeta: () => true,
+        importRemoteCategories: () => ({ added: 1 }),
+        importRemoteMemos: () => ({ added: 1 }),
+        importRemoteDocuments: () => ({ added: 0, updated: 2 }),
+        importExcerpts: () => ({ added: 0, updated: 0, removed: 0, skipped: 0, codesAdded: 1 }),
+        importExcerptGraph: () => ({ added: 0, updated: 0, removed: 0 })
+      }
+    })
+    assert.equal(applied.projectUpdated, true)
+    assert.equal(applied.docsUpdated, 2)
+    assert.equal(applied.categoriesAdded, 1)
+    assert.equal(applied.memosAdded, 1)
+    assert.equal(applied.codesAdded, 1)
   })
 })
