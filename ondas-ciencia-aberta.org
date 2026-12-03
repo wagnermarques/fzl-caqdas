@@ -1,0 +1,108 @@
+#+TITLE: Plano em Ondas — Sincronização, Orientação (GitHub Issues) & Ciência Aberta (Zenodo)
+#+AUTHOR: Wagner Marques & Antigravity Pair Programming
+#+DATE: [2026-12-03]
+#+DESCRIPTION: Acompanhamento das ondas de evolução do fzl-caqdas para sincronização multi-dispositivo, orientação de mestrado via GitHub Issues e publicação científica citável via GitHub + Zenodo.
+#+STARTUP: overview indent
+#+TODO: TODO(t) IN_PROGRESS(p) BLOCKED(b) | DONE(d) CANCELLED(c)
+
+* 🧭 Visão, Separação de Dados & Ética (CEP/LGPD)
+
+Este arquivo acompanha a implementação das novas funcionalidades baseadas na arquitetura descentralizada do *fzl-caqdas* (~wagnermarques/fzl-caqdas~) combinando **Google Drive/OneDrive**, **repositório privado no GitHub** (ex.: ~wagnermarques/evasao-caqdas~) e **Zenodo**.
+
+** Princípios arquiteturais e éticos
+- **Google Drive / OneDrive (Armazenamento de Corpus Bruto)**: guarda exclusivamente os arquivos pesados e dados primários (PDFs, `.docx`, áudios, fotos, vídeos, Google Docs), nunca os JSONs de análise.
+- **GitHub Privado (Ambiente Vivo de Pesquisa + Orientação)**: guarda os JSONs estruturados em ~projetos/proj-default/~ (~projeto.json~, ~documentos.json~, ~trechos.json~, ~grafo.json~), além de *Issues*, *Milestones*, histórico de commits e *Releases* de marcos metodológicos. Mantém sigilo compatível com CEP/LGPD entre orientando e orientadora.
+- **Zenodo + Pacote Sanitizado (Ciência Aberta Citável / DOI)**: a integração automática nativa GitHub → Zenodo opera apenas em repositórios públicos. Por isso, entrevistas e excertos brutos potencialmente identificáveis **nunca** vão para o repositório público/Zenodo; apenas o **pacote sanitizado** (livro de códigos, categorias, definições operacionais, matrizes agregadas, grafo sem dados identificáveis, memos metodológicos, ~CITATION.cff~ e ~.zenodo.json~) é publicado para geração de DOI permanente (ou via depósito embargado/restrito na API do Zenodo).
+
+** Mapeamento das permissões do Fine-Grained PAT & Menor Privilégio
+| Permissão do Token       | Onde entra nas Ondas | Uso planejado e higiene de segurança |
+|--------------------------+----------------------+--------------------------------------|
+| ~Contents~               | Ondas 1, 2, 3, 4     | Auto-sync atômico dos JSONs, ~CITATION.cff~, ~.zenodo.json~ e Releases |
+| ~Metadata~               | Ondas 1, 2, 3        | Leitura do repositório, branch padrão e colaboradores |
+| ~Issues~                 | Onda 2               | Painel de orientação (tarefas, revisões e comentários orientando ↔ orientadora) |
+| ~Actions~ + ~Workflows~  | Ondas 3, 4           | Instalação e acompanhamento da esteira científica (validação, sanitização, Pages) |
+| ~Variables~              | Ondas 3, 4           | Metadados não sensíveis do mestrado (ORCID, instituição, regra de anonimização) |
+| ~Pages~ + ~Deployments~  | Onda 4               | Publicação automática do Dossiê Metodológico Web (somente-leitura) |
+| ~Webhooks~ / ~License~   | Fora do escopo       | Não utilizados por app estático cliente; remover em tokens de rotina futura |
+
+/Nota de segurança/: para uso rotineiro após a configuração dos workflows (e especialmente ao compartilhar fluxo com a orientadora), recomenda-se gerar tokens enxutos apenas com ~Contents~ + ~Issues~ + ~Metadata~ (+ ~Actions~ se disparar workflows).
+
+* 📊 Dashboard de Progresso
+
+#+BEGIN_EXAMPLE
+Progresso Geral das Ondas: [ 24% ] (6/25 tarefas)
+[█████░░░░░░░░░░░░░░░]
+Onda 1: Sincronização Multi-Dispositivo (GitHub Auto-Sync)  [███████████████░░░░░]  75% IN_PROGRESS [6/8]
+Onda 2: Orientação de Mestrado (GitHub Issues & Milestones) [░░░░░░░░░░░░░░░░░░░░]   0% TODO        [0/6]
+Onda 3: Ciência Aberta, Releases & Zenodo (DOI Citável)     [░░░░░░░░░░░░░░░░░░░░]   0% TODO        [0/7]
+Onda 4: Dossiê Metodológico Vivo (GitHub Pages)             [░░░░░░░░░░░░░░░░░░░░]   0% TODO        [0/4]
+#+END_EXAMPLE
+
+* 🚀 Detalhamento das Ondas e Tarefas
+
+** ONDA 1: Sincronização Multi-Dispositivo (GitHub Auto-Sync) [6/8]
+:PROPERTIES:
+:CATEGORY: onda-1-sync
+:PERMISSIONS: Contents, Metadata
+:STATUS: IN_PROGRESS
+:END:
+Garantir que qualquer alteração em projetos, tags, códigos, categorias, memos, trechos ou grafo feita no celular apareça automaticamente no notebook (e vice-versa) com segurança contra conflitos.
+
+- [X] DONE Tarefa 1.1: Eliminar cache HTTP (60s) da GitHub REST API (~cache: 'no-store'~ em ~src/services/github-sync-service.js~) e detectar troca de Fine-Grained PAT via ~fingerprintToken()~ em ~src/services/github-sync-utils.js~.
+- [X] DONE Tarefa 1.2: Corrigir regras de mesclagem (~isUntouchedDefaultProject~, resgate de tags customizadas sobre tags padrão sem sobrescrever edições recentes, preservação de ~tagsUpdatedAt~ e ~importProjectMeta~).
+- [X] DONE Tarefa 1.3: Auto-push bidirecional com debounce de 5s (~caqdas-local-mutation~ em ~src/services/storage-service.js~ e fila serializada + handlers ~visibilitychange~/~pagehide~/~online~ em ~src/services/background-sync-service.js~), suprimindo disparos durante pulls para evitar loops.
+- [X] DONE Tarefa 1.4: Commit único atômico via Git Data API (Blobs + Tree + Commit + Ref em ~commitEntriesAtomically~), com fallback para repositório vazio, 1 retry automático em conflitos ~409~/~422~ e inclusão de todos os códigos, categorias e memos no snapshot.
+- [X] DONE Tarefa 1.5: Corrigir reatividade da UI após pull assíncrono (~caqdas-projects-view.js~ com ~_formDirty~, ~caqdas-home-view.js~, ~caqdas-sources-view.js~) e adicionar interruptor "Sincronização automática" + badges de estado (~pending~, ~offline-pending~, ~syncing~, ~error~, ~synced~) no drawer e no painel GitHub.
+- [X] DONE Tarefa 1.6: Testes unitários (45/45 em ~tests/*.test.mjs~), build de produção e deploy verificado no GitHub Pages (commit ~b3cac2a~, workflow run ~47221323716~).
+- [ ] TODO Tarefa 1.7: Pareamento rápido Notebook ↔ Celular via QR Code / link criptografado com PIN de 6 dígitos (Web Crypto API no navegador, sem servidor) para transferir ~repo + branch + token~ sem digitar manualmente no celular.
+- [ ] TODO Tarefa 1.8: (Opcional) Modo Bancada P2P em tempo real usando ~<fzl-webrtc-data-channel>~ do AppShell para parear e sincronizar dispositivos abertos lado a lado na mesma sala.
+
+** ONDA 2: Colaboração Orientando ↔ Orientadora (GitHub Issues & Milestones) [0/6]
+:PROPERTIES:
+:CATEGORY: onda-2-orientacao
+:PERMISSIONS: Issues, Contents, Metadata
+:STATUS: TODO
+:END:
+Transformar o repositório privado de pesquisa em ambiente estruturado de acompanhamento de mestrado, alinhado às fases cronológicas de Bardin (2011) e gerando trilha auditável (/audit trail/) de decisões metodológicas.
+
+- [ ] TODO Tarefa 2.1: Serviço ~src/services/github-issues-service.js~ com CRUD de Issues, comentários, labels e milestones via GitHub REST API (~cache: 'no-store'~) + utilitários puros em ~src/services/github-issues-utils.js~ (filtros, formatação de referências CAQDAS).
+- [ ] TODO Tarefa 2.2: Provisionamento automático no repositório de dados (1 clique no app) dos *Milestones* de Bardin (~Pré-Análise~, ~Exploração & Codificação~, ~Categorização & Inferência~, ~Qualificação~, ~Defesa~) e *Labels* padrão (~revisao-codigo~, ~revisao-categoria~, ~corpus~, ~duvida-metodologica~, ~validado-orientadora~).
+- [ ] TODO Tarefa 2.3: Nova rota/tela ~#/orientacao~ (~<caqdas-mentoring-view>~) para visualizar tarefas da orientadora, filtrar por etapa/label, criar solicitações de revisão, responder comentários e concluir tarefas.
+- [ ] TODO Tarefa 2.4: Botão contextual *"Discutir com a orientadora"* dentro do Livro de Códigos (código/categoria), Área de Codificação (trecho) e Memos — abrindo modal já preenchido com metadados e referência do item (ID/projeto) para criar ou abrir a Issue correspondente.
+- [ ] TODO Tarefa 2.5: Integração com auto-sync para vincular entregas ao histórico metodológico (opção *"Fechar/referenciar Issue #N ao sincronizar"*, gerando commit com ~Refs #N~ ou ~Closes #N~).
+- [ ] TODO Tarefa 2.6: Testes unitários em ~tests/github-issues-utils.test.mjs~ cobrindo payloads de referência, labels e milestones.
+
+** ONDA 3: Ciência Aberta, Releases & Citação Permanente (GitHub + Zenodo DOI) [0/7]
+:PROPERTIES:
+:CATEGORY: onda-3-ciencia-aberta
+:PERMISSIONS: Contents, Actions, Workflows, Variables, Metadata
+:STATUS: TODO
+:END:
+Transformar marcos da análise qualitativa em artefatos científicos versionados, reprodutíveis, anônimos do ponto de vista ético (CEP/LGPD) e citáveis com DOI no Zenodo e ABNT/BibTeX.
+
+- [ ] TODO Tarefa 3.1: Formulário de *Metadados Científicos da Pesquisa* no app (título do mestrado, orientando e ORCID, orientadora e ORCID, instituição/programa, palavras-chave, licença ~CC-BY-4.0~) com opção de persistência em ~Variables~ do repositório e arquivo local versionado.
+- [ ] TODO Tarefa 3.2: Gerador automático de ~CITATION.cff~ e ~.zenodo.json~ (padrões reconhecidos nativamente pelo GitHub e Zenodo) com pré-visualização da citação ABNT e BibTeX dentro do app.
+- [ ] TODO Tarefa 3.3: Motor puro de *Sanitização / Anonimização Ética (CEP/LGPD)* em ~src/services/open-science-sanitizer.js~: gera pacote aberto contendo livro de códigos, categorias, definições operacionais, matrizes de frequência ($n$ e $\%$), grafo de relações por códigos e memos metodológicos, removendo ou mascarando citações brutas identificáveis e metadados pessoais (~REFI-QDA~ / JSON / Markdown).
+- [ ] TODO Tarefa 3.4: Gerenciador de *Releases (Marcos de Bardin)* no app (~src/services/github-releases-service.js~) para publicar tags semânticas (ex.: ~v0.1-pre-analise~, ~v1.0-qualificacao~, ~v2.0-defesa~) com notas metodológicas geradas a partir do corpus/codebook.
+- [ ] TODO Tarefa 3.5: Instalador guiado de *Workflows Científicos* (~.github/workflows/caqdas-resumo-validacao.yml~ e ~caqdas-zenodo-package.yml~) usando permissão ~Workflows~ somente sob demanda: valida esquemas JSON, gera ~RESUMO-ANALISE.md~ automático e empacota ZIP sanitizado em cada Release.
+- [ ] TODO Tarefa 3.6: Fluxo de depósito no Zenodo (escolha configurável entre: (a) espelho público sanitizado conectado ao GitHub → Zenodo para DOI automático, ou (b) depósito direto via Zenodo REST API com suporte a embargo/acesso restrito).
+- [ ] TODO Tarefa 3.7: Testes unitários cobrindo geração de ~CITATION.cff~, ~.zenodo.json~ e regras estritas de anonimização CEP/LGPD no sanitizador.
+
+** ONDA 4: Dossiê Metodológico Vivo (GitHub Pages) [0/4]
+:PROPERTIES:
+:CATEGORY: onda-4-dossie-pages
+:PERMISSIONS: Pages, Deployments, Actions, Workflows, Variables
+:STATUS: TODO
+:END:
+Oferecer uma vitrine web somente-leitura com a estrutura metodológica e evolução da análise para acompanhamento rápido pela orientadora ou banca de qualificação/defesa.
+
+- [ ] TODO Tarefa 4.1: Gerador de site estático leve do *Dossiê Metodológico Sanitizado* (visão geral da pesquisa, árvore do livro de códigos, definições operacionais de Bardin, matrizes comparativas agregadas, grafo temático interativo e histórico de marcos).
+- [ ] TODO Tarefa 4.2: Workflow ~caqdas-dossie-pages.yml~ (ativado opcionalmente pelo pesquisador) publicando o dossiê estritamente a partir dos artefatos **sanitizados** via ~Actions~ + ~Pages~ + ~Deployments~.
+- [ ] TODO Tarefa 4.3: Painel de acompanhamento de builds, deploys e URL do Dossiê dentro do app (~<caqdas-open-science-view>~).
+- [ ] TODO Tarefa 4.4: Checklist de verificação ética e guia rápido de leitura para orientadora/banca (com nota sobre repositório privado vs. GitHub Education Pro para Pages privado).
+
+* 📅 Registro de Entregas e Marcos
+
+| Data       | Onda / Tarefas    | Referência Git / Deploy                                      | Resumo |
+|------------+-------------------+--------------------------------------------------------------+--------|
+| 2026-12-03 | Onda 1 (1.1–1.6)  | Commit ~b3cac2a~ · Tests ~45/45~ · Pages run ~47221323716~   | Corrigido pull no F5 (cache ~no-store~, fingerprint de token, merge de ~proj-default~ intocado e reatividade das views), adicionado auto-push com debounce (5s), commit único atômico e sync de códigos/categorias/memos. |
