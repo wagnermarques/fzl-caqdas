@@ -56,6 +56,22 @@ export const LEGISLATION_CATALOG = Object.freeze([
     normasUrl: 'https://normas.leg.br/?urn=urn:lex:br:federal:lei:2015-07-06;13146'
   },
   {
+    id: 'lei-12764-2012',
+    docId: 'doc-lei-12764-2012',
+    tipo: 'LEI',
+    numero: '12764',
+    ano: '2012',
+    dataAssinatura: '27/12/2012',
+    shortName: 'Lei Berenice Piana (Direitos da Pessoa com TEA)',
+    title: 'Lei nº 12.764/2012 — Política Nacional de Proteção dos Direitos da Pessoa com Transtorno do Espectro Autista (Lei Berenice Piana)',
+    ementa: 'Institui a Política Nacional de Proteção dos Direitos da Pessoa com Transtorno do Espectro Autista; e altera o § 3º do art. 98 da Lei nº 8.112, de 11 de dezembro de 1990.',
+    tags: ['tea', 'autismo', 'transtorno do espectro autista', 'berenice piana', 'inclusao', 'educacao especial', 'deficiencia', 'acompanhante especializado'],
+    bundledPath: './data/legislacao/lei-12764-2012.json',
+    planaltoUrl: 'https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/lei/l12764.htm',
+    camaraUrl: 'https://www2.camara.leg.br/legin/fed/lei/2012/lei-12764-27-dezembro-2012-774838-normaatualizada-pl.html',
+    normasUrl: 'https://normas.leg.br/?urn=urn:lex:br:federal:lei:2012-12-27;12764'
+  },
+  {
     id: 'lei-11892-2008',
     docId: 'doc-lei-11892-2008',
     tipo: 'LEI',

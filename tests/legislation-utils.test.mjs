@@ -20,6 +20,7 @@ import { searchCatalog, findCatalogEntry } from '../src/services/legislation-cat
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const PNE_JSON_PATH = resolve(__dirname, '../public/data/legislacao/lei-13005-2014.json')
+const TEA_JSON_PATH = resolve(__dirname, '../public/data/legislacao/lei-12764-2012.json')
 
 describe('legislation-utils', () => {
   it('parses Planalto, Camara, Normas.leg.br, and invalid URLs', () => {
@@ -188,6 +189,21 @@ describe('legislation-utils', () => {
 
     const inclusionHits = searchCatalog('inclusão')
     assert.ok(inclusionHits.some((e) => e.id === 'lei-13146-2015'))
+    assert.ok(inclusionHits.some((e) => e.id === 'lei-12764-2012'))
+
+    const teaByPlanalto = findCatalogEntry('https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2012/lei/l12764.htm')
+    assert.equal(teaByPlanalto?.id, 'lei-12764-2012')
+    assert.equal(teaByPlanalto?.docId, 'doc-lei-12764-2012')
+    assert.equal(Boolean(teaByPlanalto?.bundledPath), true)
+
+    const teaByCamara = findCatalogEntry(
+      'https://www2.camara.leg.br/legin/fed/lei/2012/lei-12764-27-dezembro-2012-774838-normaatualizada-pl.html'
+    )
+    assert.equal(teaByCamara?.id, 'lei-12764-2012')
+
+    assert.ok(searchCatalog('12764').some((e) => e.id === 'lei-12764-2012'))
+    assert.ok(searchCatalog('autismo').some((e) => e.id === 'lei-12764-2012'))
+    assert.ok(searchCatalog('Berenice Piana').some((e) => e.id === 'lei-12764-2012'))
   })
 
   it('bundles complete valid Lei nº 13.005/2014 (PNE) offline JSON asset', () => {
@@ -208,5 +224,20 @@ describe('legislation-utils', () => {
     }
     assert.ok(payload.blocks.some((b) => /^8\.7\)/.test(b.text)), 'Missing Strategy 8.7)')
     assert.ok(payload.blocks.some((b) => /^20\.12\)/.test(b.text)), 'Missing Strategy 20.12)')
+  })
+
+  it('bundles complete valid Lei nº 12.764/2012 (Lei Berenice Piana) offline JSON asset', () => {
+    const payload = JSON.parse(readFileSync(TEA_JSON_PATH, 'utf-8'))
+    assert.equal(payload.schema, 'caqdas-legislacao/v1')
+    assert.equal(payload.id, 'lei-12764-2012')
+    assert.equal(payload.docId, 'doc-lei-12764-2012')
+    assert.ok(Array.isArray(payload.blocks))
+    assert.ok(payload.blocks.length >= 40, `Expected >=40 blocks, got ${payload.blocks.length}`)
+    assert.equal(payload.blocks.some((b) => b.text === '*'), false)
+
+    for (let i = 1; i <= 8; i++) {
+      const re = new RegExp(`^Art\\.\\s*${i}(?:º|o|\\b)`, 'i')
+      assert.ok(payload.blocks.some((b) => re.test(b.text)), `Missing Art. ${i}`)
+    }
   })
 })
