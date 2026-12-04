@@ -653,6 +653,18 @@ export class CaqdasPersistenceConfigView extends LitElement {
             ></md-outlined-text-field>
           </div>
 
+          <div class="form-group">
+            <md-outlined-text-field
+              label="Google Picker API Key (Opcional)"
+              supporting-text="Necessária para listar e escolher arquivos pré-existentes do seu Google Drive em Editar no Google Docs"
+              style="width: 100%;"
+              .value=${this.cloudConfig.googleApiKey || ''}
+              @input=${(e) => {
+                this._updateCloudConfig({ googleApiKey: e.target.value.trim() })
+              }}
+            ></md-outlined-text-field>
+          </div>
+
           <div style="font-size: 0.8rem; color: #64748b; background: #f1f5f9; padding: 8px 12px; border-radius: 6px;">
             🔒 <strong>Segurança:</strong> Autenticação exclusivamente real via provedores federados (Google GIS / Microsoft Entra).
             Consulte a <a href="./privacy.html" target="_blank" rel="noopener noreferrer" style="color: #0284c7;">Política de Privacidade</a>.
@@ -751,6 +763,7 @@ export class CaqdasPersistenceConfigView extends LitElement {
                 </ul>
               </li>
               <li>Em <strong>APIs e Serviços &gt; Biblioteca</strong>, ative a <strong>Google Drive API</strong> (obrigatório para criar pasta e enviar para o Google Docs sem erro 403).</li>
+              <li><em>(Opcional para escolher docs pré-existentes)</em> Ative também a <strong>Google Picker API</strong>, crie uma <strong>Chave de API</strong> restrita por referenciadores HTTP (<code>https://wagnermarques.github.io/*</code> e <code>http://localhost:3040/*</code>) e cole em <em>Google Picker API Key</em>.</li>
               <li>Em <strong>Público-alvo (Consentimento)</strong>, adicione usuários de teste ou clique em <strong>Publicar aplicativo</strong> (o escopo <code>drive.file</code> é classificado pelo Google como <em>não sensível</em>).</li>
               <li>Copie o <strong>Client ID</strong> e cole em <em>Google Cloud Client ID</em> acima.</li>
             </ol>

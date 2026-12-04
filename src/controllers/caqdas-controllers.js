@@ -17,6 +17,8 @@ import {
 } from '@fzl/webcomponents-lit/controllers'
 import { researchStorage } from '../services/storage-service.js'
 import { userData } from '../services/user-data-service.js'
+import { extractGoogleCloudProjectNumber } from '../services/google-docs-utils.js'
+import { openGoogleDrivePicker } from '../services/google-picker-service.js'
 
 const DRIVE_SESSION_TOKEN_KEY = 'fzl-caqdas:drive-session-token'
 // Uma única busca/criação da pasta inicial por provedor por vez, compartilhada entre
@@ -894,9 +896,58 @@ export class CaqdasPersonalCloudDocsController extends FzlPersonalCloudDocsContr
   }
 
   /**
-   * Lista os arquivos na pasta inicial do Google Drive (`/APP-CAQDAS-HOME-DIR`) para
-   * seleção e edição no Google Docs. Funciona sempre que o usuário estiver conectado ao Google,
-   * mesmo que a persistência padrão esteja configurada como local.
+   * Retorna a Google API Key configurada pelo usuário ou pelas variáveis de build para o Google Picker.
+   */
+  getEffectiveGoogleApiKey() {
+    const cloudCfg = researchStorage.getCloudSyncConfig()
+    const envKey =
+      typeof import.meta !== 'undefined'
+        ? import.meta.env?.VITE_GOOGLE_API_KEY || import.meta.env?.VITE_APPSHELL_SOCIAL_AUTH_GOOGLE_API_KEY || ''
+        : ''
+    return String(cloudCfg.googleApiKey || envKey || '').trim()
+  }
+
+  /**
+   * Retorna o número do projeto Google Cloud (App ID) extraído do Google Client ID configurado.
+   */
+  getEffectiveGoogleAppId() {
+    const cloudCfg = researchStorage.getCloudSyncConfig()
+    const socialCfg = authService.getSocialAuthConfig?.() || {}
+    const clientId = String(cloudCfg.googleClientId || socialCfg.googleClientId || '').trim()
+    return extractGoogleCloudProjectNumber(clientId)
+  }
+
+  /**
+   * Abre o Google Drive Picker oficial para selecionar arquivos pré-existentes no Drive
+   * (concedendo permissão `drive.file` ao item escolhido pelo usuário).
+   */
+  async pickGoogleDriveFiles({ title, multiselect = true } = {}) {
+    const apiKey = this.getEffectiveGoogleApiKey()
+    if (!apiKey) {
+      return { success: false, needsApiKey: true, error: 'missing-api-key', files: [] }
+    }
+    try {
+      const token = await this.resolveCloudAccessToken('google-drive')
+      if (!token) {
+        return { success: false, error: 'sem-token', files: [] }
+      }
+      const appId = this.getEffectiveGoogleAppId()
+      const res = await openGoogleDrivePicker({
+        accessToken: token,
+        apiKey,
+        appId,
+        title,
+        multiselect
+      })
+      return { success: true, cancelled: Boolean(res?.cancelled), files: res?.files || [] }
+    } catch (err) {
+      return { success: false, error: err?.message || String(err), files: [] }
+    }
+  }
+
+  /**
+   * Lista os arquivos na pasta inicial do Google Drive (`/APP-CAQDAS-HOME-DIR`) e todos os
+   * Google Docs autorizados ao app (ex.: selecionados via Google Picker) para edição.
    * @returns {Promise<{ success: boolean, folderId?: string, files: Array, error?: string }>}
    */
   async listGoogleDriveEditableFiles({ interactive = true } = {}) {
@@ -922,6 +973,29 @@ export class CaqdasPersonalCloudDocsController extends FzlPersonalCloudDocsContr
       const parentsClause = [...folderIds].map((id) => `'${id}' in parents`).join(' or ')
 
       const files = []
+      const seenIds = new Set()
+      const pushDriveFile = (f) => {
+        if (!f?.id || seenIds.has(f.id)) return
+        const mime = String(f.mimeType || '')
+        const name = String(f.name || '')
+        if (mime === 'application/vnd.google-apps.folder' || mime === 'folder') return
+        if (name === '.caqdas-dados' || /^\.caqdas-.*\.json$/i.test(name)) return
+        seenIds.add(f.id)
+        files.push({
+          id: f.id,
+          name,
+          mimeType: mime,
+          size: Number(f.size || 0),
+          createdTime: f.createdTime || '',
+          modifiedTime: f.modifiedTime || '',
+          webViewLink:
+            f.webViewLink ||
+            (mime === 'application/vnd.google-apps.document'
+              ? `https://docs.google.com/document/d/${encodeURIComponent(f.id)}/edit`
+              : `https://drive.google.com/file/d/${encodeURIComponent(f.id)}/view`)
+        })
+      }
+
       let pageToken = ''
       do {
         const q = encodeURIComponent(`(${parentsClause}) and trashed=false`)
@@ -932,27 +1006,20 @@ export class CaqdasPersonalCloudDocsController extends FzlPersonalCloudDocsContr
         const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
         if (!res.ok) return { success: false, error: `HTTP ${res.status}`, files: [] }
         const data = await res.json()
-        for (const f of data.files || []) {
-          const mime = String(f.mimeType || '')
-          const name = String(f.name || '')
-          if (mime === 'application/vnd.google-apps.folder' || mime === 'folder') continue
-          if (name === '.caqdas-dados' || /^\.caqdas-.*\.json$/i.test(name)) continue
-          files.push({
-            id: f.id,
-            name,
-            mimeType: mime,
-            size: Number(f.size || 0),
-            createdTime: f.createdTime || '',
-            modifiedTime: f.modifiedTime || '',
-            webViewLink:
-              f.webViewLink ||
-              (mime === 'application/vnd.google-apps.document'
-                ? `https://docs.google.com/document/d/${encodeURIComponent(f.id)}/edit`
-                : `https://drive.google.com/file/d/${encodeURIComponent(f.id)}/view`)
-          })
-        }
+        for (const f of data.files || []) pushDriveFile(f)
         pageToken = data.nextPageToken || ''
       } while (pageToken)
+
+      // Também inclui Google Docs autorizados ao app em qualquer pasta do Drive (ex.: selecionados via Picker).
+      const docsQuery = encodeURIComponent("mimeType='application/vnd.google-apps.document' and trashed=false")
+      const docsUrl =
+        `https://www.googleapis.com/drive/v3/files?q=${docsQuery}&pageSize=100&orderBy=modifiedTime%20desc` +
+        '&fields=files(id,name,mimeType,size,createdTime,modifiedTime,webViewLink)'
+      const docsRes = await fetch(docsUrl, { headers: { Authorization: `Bearer ${token}` } })
+      if (docsRes.ok) {
+        const docsData = await docsRes.json()
+        for (const f of docsData.files || []) pushDriveFile(f)
+      }
 
       return { success: true, folderId, files }
     } catch (err) {

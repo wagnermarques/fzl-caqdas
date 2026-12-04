@@ -49,6 +49,21 @@ export function extractGoogleDocFileId(urlOrId) {
 }
 
 /**
+ * Extrai o número do projeto GCP (App ID) a partir de um OAuth Client ID do Google
+ * (ex.: `71632020257-abc.apps.googleusercontent.com` -> `'71632020257'`).
+ * Necessário em `PickerBuilder.setAppId()` para conceder permissão `drive.file` aos itens escolhidos.
+ */
+export function extractGoogleCloudProjectNumber(googleClientId = '') {
+  const raw = String(googleClientId || '').trim()
+  if (!raw) return ''
+  if (/^\d{6,}$/.test(raw)) return raw
+  const match = raw.match(/^(\d{6,})-[^/\s]+\.apps\.googleusercontent\.com$/i)
+  if (match?.[1]) return match[1]
+  const dashMatch = raw.match(/^(\d{6,})-/)
+  return dashMatch?.[1] || ''
+}
+
+/**
  * Gera a URL canônica de edição no Google Docs para o ID informado.
  */
 export function buildGoogleDocsEditUrl(docId) {
@@ -84,6 +99,54 @@ function isIgnoredDriveEntry({ mimeType = '', name = '' } = {}) {
   if (mime === 'folder' || mime === 'application/vnd.google-apps.folder') return true
   if (cleanName === '.caqdas-dados' || /^\.caqdas-.*\.json$/i.test(cleanName)) return true
   return false
+}
+
+/**
+ * Normaliza os arquivos selecionados no Google Picker (`data.docs`) para o formato usado no CAQDAS.
+ */
+export function normalizePickedGoogleDriveDocs(rawDocs = []) {
+  const out = []
+  const seen = new Set()
+
+  for (const doc of Array.isArray(rawDocs) ? rawDocs : []) {
+    if (!doc || isIgnoredDriveEntry(doc)) continue
+    const docId = extractGoogleDocFileId(doc.id || doc.url || doc.webViewLink)
+    if (!docId || seen.has(docId)) continue
+    seen.add(docId)
+
+    const mimeType = String(doc.mimeType || '').trim()
+    const name = String(doc.name || doc.title || docId).trim()
+    const rawUrl = String(doc.url || doc.webViewLink || '').trim()
+    const isNativeGoogleDoc =
+      mimeType.toLowerCase() === GOOGLE_DOC_MIME || /docs\.google\.com\/document\/d\//i.test(rawUrl)
+    const isEditable = isGoogleDocEditableFile({ mimeType, name, url: rawUrl })
+    const docUrl = isNativeGoogleDoc ? buildGoogleDocsEditUrl(docId) : rawUrl || buildGoogleDocsEditUrl(docId)
+    const webViewLink = rawUrl || docUrl
+
+    const editedNum = Number(doc.lastEditedUtc)
+    const modifiedTime =
+      Number.isFinite(editedNum) && editedNum > 0
+        ? new Date(editedNum).toISOString()
+        : typeof doc.modifiedTime === 'string'
+          ? doc.modifiedTime
+          : ''
+
+    out.push({
+      id: docId,
+      docId,
+      name,
+      title: name,
+      mimeType,
+      webViewLink,
+      docUrl,
+      isNativeGoogleDoc,
+      isEditable,
+      modifiedTime,
+      source: 'picker'
+    })
+  }
+
+  return out
 }
 
 /**
@@ -182,21 +245,35 @@ export function buildSelectableGoogleDocsList({
     })
   }
 
-  // 3. Links salvos manualmente pelo pesquisador
+  // 3. Links salvos manualmente ou selecionados via Google Picker
   for (const link of Array.isArray(savedLinks) ? savedLinks : []) {
     if (!link) continue
     const docId = extractGoogleDocFileId(link.docId || link.docUrl)
     if (!docId) continue
-    const docUrl = buildGoogleDocsEditUrl(docId)
+    const mimeType = String(link.mimeType || '').trim()
+    const title = String(link.title || `Google Doc (${docId.slice(0, 8)}…)`).trim()
+    const rawUrl = String(link.docUrl || link.webViewLink || '').trim()
+    const isNativeGoogleDoc =
+      typeof link.isNativeGoogleDoc === 'boolean'
+        ? link.isNativeGoogleDoc
+        : !mimeType || mimeType.toLowerCase() === GOOGLE_DOC_MIME || /docs\.google\.com\/document\/d\//i.test(rawUrl)
+    const isEditable =
+      typeof link.isEditable === 'boolean'
+        ? link.isEditable
+        : !mimeType
+          ? true
+          : isGoogleDocEditableFile({ mimeType, name: title, url: rawUrl })
+    const docUrl = isNativeGoogleDoc ? buildGoogleDocsEditUrl(docId) : rawUrl || buildGoogleDocsEditUrl(docId)
     const hasExisting = byDocId.has(docId)
     ensureEntry(docId, {
-      title: hasExisting ? undefined : String(link.title || `Google Doc (${docId.slice(0, 8)}…)`).trim(),
-      docUrl,
-      webViewLink: docUrl,
-      isNativeGoogleDoc: true,
-      isEditable: true,
-      source: hasExisting ? undefined : 'link',
-      modifiedTime: hasExisting ? undefined : String(link.addedAt || '')
+      title: hasExisting ? undefined : title,
+      docUrl: hasExisting ? undefined : docUrl,
+      webViewLink: hasExisting ? undefined : String(link.webViewLink || docUrl),
+      mimeType: hasExisting ? undefined : mimeType,
+      isNativeGoogleDoc,
+      isEditable,
+      source: link.source === 'picker' ? 'picker' : hasExisting ? undefined : 'link',
+      modifiedTime: hasExisting ? undefined : String(link.modifiedTime || link.addedAt || '')
     })
   }
 

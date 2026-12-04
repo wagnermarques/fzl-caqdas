@@ -230,6 +230,82 @@ export class CaqdasGoogleDocsView extends LitElement {
       color: #6b21a8;
     }
 
+    .badge.picker {
+      background: #fef3c7;
+      color: #92400e;
+    }
+
+    .picker-config-card {
+      background: #f8fafc;
+      border: 1px solid #99d5d0;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 18px;
+    }
+
+    .picker-config-card h3 {
+      margin: 0 0 8px 0;
+      font-size: 1rem;
+      color: #006a6a;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .picker-config-card ol {
+      margin: 8px 0 12px 0;
+      padding-left: 20px;
+      font-size: 0.85rem;
+      line-height: 1.55;
+      color: #334155;
+    }
+
+    .picker-config-card a {
+      color: #0284c7;
+      font-weight: 600;
+    }
+
+    .empty-research-card {
+      border: 1px dashed #cbd5e1;
+      border-radius: 12px;
+      padding: 24px 20px;
+      text-align: center;
+      background: #f8fafc;
+    }
+
+    .empty-research-card h3 {
+      margin: 8px 0 6px;
+      font-size: 1.05rem;
+      color: #0f172a;
+    }
+
+    .empty-research-card p {
+      margin: 0 auto 16px;
+      max-width: 480px;
+      font-size: 0.88rem;
+      line-height: 1.5;
+      color: #475569;
+    }
+
+    .url-inline-form {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: center;
+      margin-top: 12px;
+    }
+
+    .url-inline-form input {
+      flex: 1 1 260px;
+      max-width: 420px;
+      font: inherit;
+      font-size: 0.88rem;
+      padding: 8px 11px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #ffffff;
+    }
+
     .status-banner {
       padding: 9px 12px;
       border-radius: 8px;
@@ -321,6 +397,12 @@ export class CaqdasGoogleDocsView extends LitElement {
     showCreateForm: { state: true },
     newDocTitle: { state: true },
     loadingDrive: { state: true },
+    pickingDrive: { state: true },
+    showPickerConfig: { state: true },
+    apiKeyDraft: { state: true },
+    showUrlLinkForm: { state: true },
+    manualUrlDraft: { state: true },
+    manualUrlError: { state: true },
     creatingDoc: { state: true },
     statusMessage: { state: true },
     statusTone: { state: true },
@@ -344,6 +426,12 @@ export class CaqdasGoogleDocsView extends LitElement {
     this.showCreateForm = false
     this.newDocTitle = ''
     this.loadingDrive = false
+    this.pickingDrive = false
+    this.showPickerConfig = false
+    this.apiKeyDraft = researchStorage.getCloudSyncConfig().googleApiKey || ''
+    this.showUrlLinkForm = false
+    this.manualUrlDraft = ''
+    this.manualUrlError = ''
     this.creatingDoc = false
     this.statusMessage = ''
     this.statusTone = 'info'
@@ -447,12 +535,133 @@ export class CaqdasGoogleDocsView extends LitElement {
         this.selectedDocId = merged[0].docId
       }
       if (interactive) {
-        this.statusTone = 'info'
-        this.statusMessage = `✔ ${this.driveFiles.length} arquivo(s) encontrado(s) em /${researchStorage.getHomeDirName()}.`
+        const editableCount = buildSelectableGoogleDocsList({
+          driveFiles: this.driveFiles,
+          corpusDocs: this.corpusDocs,
+          savedLinks: this.savedLinks,
+          onlyEditable: true
+        }).length
+        if (this.driveFiles.length > 0 && editableCount === 0 && this.onlyEditable) {
+          this.statusTone = 'warn'
+          this.statusMessage =
+            `${this.driveFiles.length} arquivo(s) em /${researchStorage.getHomeDirName()}, mas nenhum é editável no Google Docs. Clique em "Escolher do meu Google Drive" para selecionar docs pré-existentes ou mude para "Todos do Drive / Corpus".`
+        } else {
+          this.statusTone = 'info'
+          this.statusMessage = `✔ ${this.driveFiles.length} arquivo(s) listado(s) (${editableCount} editável(is) no Google Docs).`
+        }
       }
     } finally {
       this.loadingDrive = false
     }
+  }
+
+  _mergePickedFiles(pickedFiles) {
+    const byId = new Map()
+    for (const pf of pickedFiles) {
+      byId.set(pf.id, pf)
+    }
+    for (const df of this.driveFiles || []) {
+      if (df?.id && !byId.has(df.id)) byId.set(df.id, df)
+    }
+    this.driveFiles = Array.from(byId.values())
+
+    const currentLinks = this._readSavedLinks()
+    const linkMap = new Map()
+    const nowIso = new Date().toISOString()
+    for (const pf of pickedFiles) {
+      linkMap.set(pf.docId, {
+        docId: pf.docId,
+        title: pf.title,
+        docUrl: pf.docUrl,
+        webViewLink: pf.webViewLink,
+        mimeType: pf.mimeType,
+        isNativeGoogleDoc: pf.isNativeGoogleDoc,
+        isEditable: pf.isEditable,
+        modifiedTime: pf.modifiedTime,
+        source: 'picker',
+        addedAt: nowIso
+      })
+    }
+    for (const link of currentLinks) {
+      const cleanId = extractGoogleDocFileId(link?.docId || link?.docUrl)
+      if (cleanId && !linkMap.has(cleanId)) {
+        linkMap.set(cleanId, link)
+      }
+    }
+    this._writeSavedLinks(Array.from(linkMap.values()))
+  }
+
+  async _pickFromGoogleDrive() {
+    if (this.pickingDrive) return
+    this.pickingDrive = true
+    try {
+      const res = await this.cloudController.pickGoogleDriveFiles({ multiselect: true })
+      if (res.needsApiKey) {
+        this.apiKeyDraft = this.cloudController.getEffectiveGoogleApiKey()
+        this.showPickerConfig = true
+        this.statusTone = 'warn'
+        this.statusMessage =
+          'Configure uma Google API Key abaixo (1 única vez) para navegar e selecionar arquivos pré-existentes do seu Google Drive.'
+        return
+      }
+      if (!res.success) {
+        this.statusTone = res.error === 'sem-token' ? 'warn' : 'error'
+        this.statusMessage =
+          res.error === 'sem-token'
+            ? 'Autorize o acesso ao Google Drive para escolher arquivos.'
+            : `Não foi possível abrir o seletor do Google Drive: ${res.error}`
+        return
+      }
+      if (res.cancelled || !res.files?.length) {
+        return
+      }
+
+      this._mergePickedFiles(res.files)
+      const first = res.files[0]
+      this.selectedDocId = first.docId
+      if (!first.isEditable && this.onlyEditable) {
+        this.onlyEditable = false
+      }
+      this.statusTone = 'info'
+      this.statusMessage =
+        res.files.length === 1
+          ? `✔ "${first.title}" selecionado do Google Drive e pronto para edição.`
+          : `✔ ${res.files.length} arquivos selecionados do Google Drive. Exibindo "${first.title}".`
+    } finally {
+      this.pickingDrive = false
+    }
+  }
+
+  async _saveApiKeyAndPick(e) {
+    e?.preventDefault?.()
+    const cleanKey = this.apiKeyDraft.trim()
+    if (!cleanKey) {
+      this.statusTone = 'warn'
+      this.statusMessage = 'Informe uma Google API Key válida para abrir o seletor do Google Drive.'
+      return
+    }
+    researchStorage.saveCloudSyncConfig({ googleApiKey: cleanKey })
+    this.showPickerConfig = false
+    await this._pickFromGoogleDrive()
+  }
+
+  _handleManualUrlSubmit(e) {
+    e?.preventDefault?.()
+    const raw = this.manualUrlDraft.trim()
+    const cleanId = extractGoogleDocFileId(raw)
+    if (!cleanId) {
+      this.manualUrlError = 'Informe um link ou ID válido do Google Docs (ex.: https://docs.google.com/document/d/.../edit).'
+      return
+    }
+    this.manualUrlError = ''
+    this._handleDocChange({
+      detail: {
+        docId: cleanId,
+        docUrl: buildGoogleDocsEditUrl(cleanId) || raw
+      }
+    })
+    this.manualUrlDraft = ''
+    this.showUrlLinkForm = false
   }
 
   async _createNewGoogleDoc(e) {
@@ -606,12 +815,20 @@ export class CaqdasGoogleDocsView extends LitElement {
 
         <div class="header-actions">
           <md-filled-button
+            ?disabled=${this.pickingDrive}
+            @click=${() => void this._pickFromGoogleDrive()}
+          >
+            <md-icon slot="icon">add_to_drive</md-icon>
+            ${this.pickingDrive ? 'Abrindo Google Drive…' : 'Escolher do meu Google Drive'}
+          </md-filled-button>
+
+          <md-outlined-button
             ?disabled=${this.loadingDrive}
             @click=${() => void this._loadDriveFiles({ interactive: true })}
           >
             <md-icon slot="icon">cloud_sync</md-icon>
-            ${this.loadingDrive ? 'Buscando Drive…' : 'Buscar arquivos no Google Drive'}
-          </md-filled-button>
+            ${this.loadingDrive ? 'Buscando Drive…' : 'Atualizar lista do Drive'}
+          </md-outlined-button>
 
           <md-outlined-button
             @click=${() => {
@@ -625,6 +842,8 @@ export class CaqdasGoogleDocsView extends LitElement {
           <md-outlined-button
             @click=${() => {
               this.selectedDocId = ''
+              this.manualUrlError = ''
+              this.showUrlLinkForm = true
             }}
           >
             <md-icon slot="icon">add_link</md-icon>
@@ -632,6 +851,59 @@ export class CaqdasGoogleDocsView extends LitElement {
           </md-outlined-button>
         </div>
       </div>
+
+      ${this.showPickerConfig
+        ? html`
+            <div class="picker-config-card">
+              <h3>
+                <md-icon>vpn_key</md-icon>
+                Ativar Seletor de Arquivos do Google Drive (Google Picker API)
+              </h3>
+              <p style="margin: 0; font-size: 0.86rem; color: #334155; line-height: 1.5;">
+                Para navegar e selecionar qualquer documento pré-existente do seu Google Drive mantendo o escopo seguro
+                <code>drive.file</code>, configure uma <strong>Google API Key</strong> do seu projeto Google Cloud:
+              </p>
+              <ol>
+                <li>
+                  Ative a
+                  <a href="https://console.cloud.google.com/apis/library/picker.googleapis.com" target="_blank" rel="noopener noreferrer">
+                    Google Picker API ↗
+                  </a>
+                  no mesmo projeto do seu Client ID.
+                </li>
+                <li>
+                  Em
+                  <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">
+                    Credenciais ↗
+                  </a>, clique em <strong>Criar credenciais → Chave de API</strong> e restrinja por sites (<code>https://wagnermarques.github.io/*</code> e <code>http://localhost:3040/*</code>).
+                </li>
+                <li>Cole a chave abaixo e clique em salvar:</li>
+              </ol>
+              <form class="create-bar" style="margin-bottom: 0;" @submit=${this._saveApiKeyAndPick}>
+                <input
+                  type="text"
+                  required
+                  autocomplete="off"
+                  placeholder="Cole sua Google API Key (AIza...)"
+                  .value=${this.apiKeyDraft}
+                  @input=${(e) => {
+                    this.apiKeyDraft = e.target.value
+                  }}
+                />
+                <button type="submit" class="mini-btn primary">Salvar chave e abrir Google Drive</button>
+                <button
+                  type="button"
+                  class="mini-btn"
+                  @click=${() => {
+                    this.showPickerConfig = false
+                  }}
+                >
+                  Fechar
+                </button>
+              </form>
+            </div>
+          `
+        : nothing}
 
       ${this.showCreateForm
         ? html`
@@ -699,9 +971,10 @@ export class CaqdasGoogleDocsView extends LitElement {
           ${visibleList.length === 0
             ? html`
                 <div style="font-size: 0.86rem; color: #64748b; line-height: 1.5; padding: 12px 4px;">
-                  Nenhum arquivo disponível nesta lista ainda. Clique em
-                  <strong>Buscar arquivos no Google Drive</strong> acima ou use
-                  <strong>Vincular por URL</strong> ao lado para colar o link de um Google Doc.
+                  Nenhum documento editável nesta lista ainda. Clique em
+                  <strong>Escolher do meu Google Drive</strong> acima para navegar e selecionar arquivos pré-existentes
+                  do seu Drive, clique em <strong>Todos do Drive / Corpus</strong> para ver todos os tipos de arquivo
+                  sincronizados ou use <strong>Vincular por URL</strong>.
                 </div>
               `
             : html`
@@ -723,7 +996,11 @@ export class CaqdasGoogleDocsView extends LitElement {
                               ? html`<span class="badge editable">DOCX / Texto</span>`
                               : html`<span class="badge">Arquivo Drive</span>`}
                           ${item.corpusDocId ? html`<span class="badge corpus">Corpus</span>` : nothing}
-                          ${item.source === 'link' ? html`<span class="badge link">Link salvo</span>` : nothing}
+                          ${item.source === 'picker'
+                            ? html`<span class="badge picker">Picker</span>`
+                            : item.source === 'link'
+                              ? html`<span class="badge link">Link salvo</span>`
+                              : nothing}
                           ${item.modifiedTime ? html`<span>${this._formatDate(item.modifiedTime)}</span>` : nothing}
                         </div>
                       </button>
@@ -733,12 +1010,12 @@ export class CaqdasGoogleDocsView extends LitElement {
               `}
         </div>
 
-        <!-- Coluna Direita: Editor <fzl-google-doc-editor> -->
+        <!-- Coluna Direita: Editor <fzl-google-doc-editor> ou estado vazio orientado à pesquisa -->
         <div class="panel">
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
             <h2 style="margin: 0;">
               <md-icon>edit_document</md-icon>
-              ${selected ? selected.title : 'Vincular ou Editar no Google Docs'}
+              ${selected ? selected.title : 'Selecionar ou Vincular Google Docs'}
             </h2>
             ${selected
               ? html`
@@ -755,17 +1032,56 @@ export class CaqdasGoogleDocsView extends LitElement {
               : nothing}
           </div>
 
-          <fzl-google-doc-editor
-            .docId=${selected?.docId || ''}
-            .docUrl=${selected?.docUrl || ''}
-            .title=${selected?.title || ''}
-            .description=${selectedDescription}
-            mode="embedded"
-            .showPreview=${this.showPreview}
-            .allowUrlEdit=${true}
-            .googleTokenProvider=${() => this._resolveGoogleToken()}
-            @fzl-doc-change=${this._handleDocChange}
-          ></fzl-google-doc-editor>
+          ${selected
+            ? html`
+                <fzl-google-doc-editor
+                  .docId=${selected.docId}
+                  .docUrl=${selected.docUrl || ''}
+                  .title=${selected.title || ''}
+                  .description=${selectedDescription}
+                  mode="embedded"
+                  .showPreview=${this.showPreview}
+                  .allowUrlEdit=${true}
+                  .googleTokenProvider=${() => this._resolveGoogleToken()}
+                  @fzl-doc-change=${this._handleDocChange}
+                ></fzl-google-doc-editor>
+              `
+            : html`
+                <div class="empty-research-card">
+                  <md-icon style="font-size: 40px; color: #1a73e8;">description</md-icon>
+                  <h3>Selecione ou vincule um arquivo para editar</h3>
+                  <p>
+                    Escolha um documento pré-existente direto do seu Google Drive (Google Docs, DOCX, TXT) ou cole a
+                    URL de um Google Doc para editar, pré-visualizar e enviar trechos codificados da pesquisa.
+                  </p>
+                  <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+                    <md-filled-button
+                      ?disabled=${this.pickingDrive}
+                      @click=${() => void this._pickFromGoogleDrive()}
+                    >
+                      <md-icon slot="icon">add_to_drive</md-icon>
+                      ${this.pickingDrive ? 'Abrindo Google Drive…' : 'Escolher arquivo pré-existente no Google Drive'}
+                    </md-filled-button>
+                  </div>
+                  <form class="url-inline-form" @submit=${this._handleManualUrlSubmit}>
+                    <input
+                      type="text"
+                      required
+                      aria-label="URL ou ID do Google Docs"
+                      placeholder="Ou cole o link do Google Docs (https://docs.google.com/document/d/.../edit)"
+                      .value=${this.manualUrlDraft}
+                      @input=${(e) => {
+                        this.manualUrlDraft = e.target.value
+                        if (this.manualUrlError) this.manualUrlError = ''
+                      }}
+                    />
+                    <button type="submit" class="mini-btn primary">Vincular URL</button>
+                  </form>
+                  ${this.manualUrlError
+                    ? html`<div style="margin-top: 8px; font-size: 0.82rem; color: #b91c1c;">${this.manualUrlError}</div>`
+                    : nothing}
+                </div>
+              `}
 
           ${selected
             ? html`

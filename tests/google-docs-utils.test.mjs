@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import {
   extractGoogleDocFileId,
   buildGoogleDocsEditUrl,
+  extractGoogleCloudProjectNumber,
   isGoogleDocEditableFile,
+  normalizePickedGoogleDriveDocs,
   buildSelectableGoogleDocsList
 } from '../src/services/google-docs-utils.js'
 
@@ -121,4 +123,70 @@ test('buildSelectableGoogleDocsList mescla Drive, corpus e links sem duplicatas,
   const all = buildSelectableGoogleDocsList({ driveFiles, corpusDocs, savedLinks, onlyEditable: false })
   assert.equal(all.length, 4)
   assert.ok(all.some((x) => x.docId === '1PdfFile000000000000000003'))
+})
+
+test('extractGoogleCloudProjectNumber extrai número do projeto de Client IDs OAuth', () => {
+  assert.equal(
+    extractGoogleCloudProjectNumber('71632020257-bunqshu7n4ein9v46amajmk21ts25b5p.apps.googleusercontent.com'),
+    '71632020257'
+  )
+  assert.equal(extractGoogleCloudProjectNumber('71632020257'), '71632020257')
+  assert.equal(extractGoogleCloudProjectNumber(''), '')
+  assert.equal(extractGoogleCloudProjectNumber('invalid-client-id'), '')
+})
+
+test('normalizePickedGoogleDriveDocs normaliza seleção do Google Picker e preserva origem na lista unificada', () => {
+  const picked = normalizePickedGoogleDriveDocs([
+    null,
+    {
+      id: 'folder-ignored',
+      name: 'Minha Pasta',
+      mimeType: 'application/vnd.google-apps.folder'
+    },
+    {
+      id: '1PickerDoc0000000000000001',
+      name: 'Diário de Campo Pré-existente',
+      mimeType: 'application/vnd.google-apps.document',
+      url: 'https://docs.google.com/document/d/1PickerDoc0000000000000001/edit?usp=drive_web',
+      lastEditedUtc: 1733320000000
+    },
+    {
+      // Duplicado deve ser ignorado
+      id: '1PickerDoc0000000000000001',
+      name: 'Duplicado',
+      mimeType: 'application/vnd.google-apps.document'
+    },
+    {
+      id: '1PickerPdf0000000000000002',
+      name: 'Artigo Externo.pdf',
+      mimeType: 'application/pdf',
+      url: 'https://drive.google.com/file/d/1PickerPdf0000000000000002/view'
+    }
+  ])
+
+  assert.equal(picked.length, 2)
+  assert.equal(picked[0].docId, '1PickerDoc0000000000000001')
+  assert.equal(picked[0].isNativeGoogleDoc, true)
+  assert.equal(picked[0].isEditable, true)
+  assert.equal(picked[0].source, 'picker')
+  assert.equal(
+    picked[0].docUrl,
+    'https://docs.google.com/document/d/1PickerDoc0000000000000001/edit'
+  )
+  assert.equal(picked[0].modifiedTime, new Date(1733320000000).toISOString())
+
+  assert.equal(picked[1].docId, '1PickerPdf0000000000000002')
+  assert.equal(picked[1].isNativeGoogleDoc, false)
+  assert.equal(picked[1].isEditable, false)
+  assert.equal(picked[1].source, 'picker')
+
+  // Em savedLinks, preserva source='picker' e filtro onlyEditable
+  const editableOnly = buildSelectableGoogleDocsList({ savedLinks: picked, onlyEditable: true })
+  assert.equal(editableOnly.length, 1)
+  assert.equal(editableOnly[0].docId, '1PickerDoc0000000000000001')
+  assert.equal(editableOnly[0].source, 'picker')
+
+  const all = buildSelectableGoogleDocsList({ savedLinks: picked, onlyEditable: false })
+  assert.equal(all.length, 2)
+  assert.equal(all.find((x) => x.docId === '1PickerPdf0000000000000002')?.isEditable, false)
 })

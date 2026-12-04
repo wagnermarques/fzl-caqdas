@@ -38,6 +38,8 @@ jobs:
         run: npm ci
 
       - name: Build PWA with Vite
+        env:
+          VITE_GOOGLE_API_KEY: ${{ vars.VITE_GOOGLE_API_KEY || secrets.VITE_GOOGLE_API_KEY || '' }}
         run: npm run build
 
       - name: Setup Pages

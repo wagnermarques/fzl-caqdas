@@ -47,6 +47,10 @@ const DEFAULT_CLOUD_CONFIG = {
   homeDirName: DEFAULT_HOME_DIR,
   notebookName: DEFAULT_NOTEBOOK_NAME,
   googleClientId: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_GOOGLE_CLIENT_ID) || '',
+  googleApiKey:
+    (typeof import.meta !== 'undefined' &&
+      (import.meta.env?.VITE_GOOGLE_API_KEY || import.meta.env?.VITE_APPSHELL_SOCIAL_AUTH_GOOGLE_API_KEY)) ||
+    '',
   microsoftClientId: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_MICROSOFT_CLIENT_ID) || '',
   microsoftTenantId: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_MICROSOFT_TENANT_ID) || 'common',
   googleDriveFolderId: '',
