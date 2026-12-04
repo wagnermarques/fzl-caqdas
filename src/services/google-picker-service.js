@@ -105,8 +105,20 @@ export async function loadGooglePickerApi(timeoutMs = 15000) {
   return pickerLoadPromise
 }
 
+function applyOptionalViewConfig(view, { label = '', mode = null } = {}) {
+  if (!view) return view
+  if (label && typeof view.setLabel === 'function') {
+    view.setLabel(label)
+  }
+  if (mode && typeof view.setMode === 'function') {
+    view.setMode(mode)
+  }
+  return view
+}
+
 /**
- * Abre o modal oficial do Google Drive Picker permitindo escolher arquivos pré-existentes.
+ * Abre o modal oficial do Google Drive Picker permitindo escolher arquivos pré-existentes
+ * (incluindo "Compartilhados comigo" e "Drives compartilhados").
  * Quando o usuário seleciona um arquivo, o Google concede ao app acesso `drive.file` a ele.
  */
 export async function openGoogleDrivePicker({
@@ -128,22 +140,46 @@ export async function openGoogleDrivePicker({
 
   const pickerApi = await loadGooglePickerApi()
   const effectiveOrigin = origin || `${window.location.protocol}//${window.location.host}`
+  const listMode = pickerApi.DocsViewMode?.LIST || null
 
-  const nativeDocsView = new pickerApi.DocsView(pickerApi.ViewId.DOCUMENTS)
-    .setIncludeFolders(true)
+  const nativeDocsView = applyOptionalViewConfig(
+    new pickerApi.DocsView(pickerApi.ViewId.DOCUMENTS)
+      .setIncludeFolders(true)
+      .setSelectFolderEnabled(false),
+    { label: 'Meus Google Docs', mode: listMode }
+  )
+
+  // Nota do Google Picker: não combinar setOwnedByMe(false) com setIncludeFolders(true),
+  // pois a inclusão de pastas pode anular o filtro de arquivos compartilhados comigo.
+  const sharedWithMeView = new pickerApi.DocsView(pickerApi.ViewId.DOCS)
     .setSelectFolderEnabled(false)
-  if (typeof nativeDocsView.setMode === 'function' && pickerApi.DocsViewMode?.LIST) {
-    nativeDocsView.setMode(pickerApi.DocsViewMode.LIST)
+  if (typeof sharedWithMeView.setOwnedByMe === 'function') {
+    sharedWithMeView.setOwnedByMe(false)
   }
+  applyOptionalViewConfig(sharedWithMeView, { label: 'Compartilhados comigo', mode: listMode })
 
-  const editableDocsView = new pickerApi.DocsView(pickerApi.ViewId.DOCS)
+  const sharedDrivesView = new pickerApi.DocsView(pickerApi.ViewId.DOCS)
     .setIncludeFolders(true)
     .setSelectFolderEnabled(false)
-    .setMimeTypes(EDITABLE_PICKER_MIMES)
+  if (typeof sharedDrivesView.setEnableDrives === 'function') {
+    sharedDrivesView.setEnableDrives(true)
+  }
+  applyOptionalViewConfig(sharedDrivesView, { label: 'Drives compartilhados', mode: listMode })
 
-  const allDocsView = new pickerApi.DocsView(pickerApi.ViewId.DOCS)
-    .setIncludeFolders(true)
-    .setSelectFolderEnabled(false)
+  const editableDocsView = applyOptionalViewConfig(
+    new pickerApi.DocsView(pickerApi.ViewId.DOCS)
+      .setIncludeFolders(true)
+      .setSelectFolderEnabled(false)
+      .setMimeTypes(EDITABLE_PICKER_MIMES),
+    { label: 'Docs e Textos', mode: listMode }
+  )
+
+  const allDocsView = applyOptionalViewConfig(
+    new pickerApi.DocsView(pickerApi.ViewId.DOCS)
+      .setIncludeFolders(true)
+      .setSelectFolderEnabled(false),
+    { label: 'Todos no Drive' }
+  )
 
   return new Promise((resolve, reject) => {
     let settled = false
@@ -155,6 +191,8 @@ export async function openGoogleDrivePicker({
         .setLocale('pt-BR')
         .setTitle(title || 'Escolher arquivo(s) do Google Drive para editar')
         .addView(nativeDocsView)
+        .addView(sharedWithMeView)
+        .addView(sharedDrivesView)
         .addView(editableDocsView)
         .addView(allDocsView)
         .setCallback((data) => {
@@ -173,6 +211,9 @@ export async function openGoogleDrivePicker({
 
       if (appId) {
         builder.setAppId(String(appId))
+      }
+      if (pickerApi.Feature?.SUPPORT_DRIVES) {
+        builder.enableFeature(pickerApi.Feature.SUPPORT_DRIVES)
       }
       if (multiselect !== false && pickerApi.Feature?.MULTISELECT_ENABLED) {
         builder.enableFeature(pickerApi.Feature.MULTISELECT_ENABLED)

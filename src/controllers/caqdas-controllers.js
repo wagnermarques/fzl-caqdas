@@ -1014,6 +1014,7 @@ export class CaqdasPersonalCloudDocsController extends FzlPersonalCloudDocsContr
       const docsQuery = encodeURIComponent("mimeType='application/vnd.google-apps.document' and trashed=false")
       const docsUrl =
         `https://www.googleapis.com/drive/v3/files?q=${docsQuery}&pageSize=100&orderBy=modifiedTime%20desc` +
+        '&supportsAllDrives=true&includeItemsFromAllDrives=true' +
         '&fields=files(id,name,mimeType,size,createdTime,modifiedTime,webViewLink)'
       const docsRes = await fetch(docsUrl, { headers: { Authorization: `Bearer ${token}` } })
       if (docsRes.ok) {
