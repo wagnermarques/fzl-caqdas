@@ -6,6 +6,8 @@ import {
   extractGoogleCloudProjectNumber,
   isGoogleDocEditableFile,
   normalizePickedGoogleDriveDocs,
+  extractPickerCallbackPayload,
+  findNewlyAuthorizedDriveFiles,
   buildSelectableGoogleDocsList
 } from '../src/services/google-docs-utils.js'
 
@@ -189,4 +191,138 @@ test('normalizePickedGoogleDriveDocs normaliza seleção do Google Picker e pres
   const all = buildSelectableGoogleDocsList({ savedLinks: picked, onlyEditable: false })
   assert.equal(all.length, 2)
   assert.equal(all.find((x) => x.docId === '1PickerPdf0000000000000002')?.isEditable, false)
+})
+
+test('extractGoogleDocFileId, isGoogleDocEditableFile e normalizePickedGoogleDriveDocs suportam URLs multi-conta /u/N/d/ e fallback sem doc.id', () => {
+  const multiDocUrl = 'https://docs.google.com/document/u/1/d/1MultiAccountDoc000000001/edit?usp=drivesdk'
+  const multiSheetUrl = 'https://docs.google.com/spreadsheets/u/2/d/1MultiAccountSheet0000002/edit'
+  const multiDriveUrl = 'https://drive.google.com/file/u/0/d/1MultiAccountDrive0000003/view'
+
+  assert.equal(extractGoogleDocFileId(multiDocUrl), '1MultiAccountDoc000000001')
+  assert.equal(extractGoogleDocFileId(multiSheetUrl), '1MultiAccountSheet0000002')
+  assert.equal(extractGoogleDocFileId(multiDriveUrl), '1MultiAccountDrive0000003')
+  assert.equal(isGoogleDocEditableFile({ url: multiDocUrl, name: 'Sem extensão' }), true)
+
+  const picked = normalizePickedGoogleDriveDocs([
+    {
+      id: 'invalido',
+      name: 'PREJUIZOS+MATEMATICOS-PROFESSORES',
+      mimeType: '',
+      embedUrl: 'https://docs.google.com/document/u/1/d/1SharedPickedDoc00000004/preview'
+    },
+    {
+      id: '',
+      name: 'Relatório Compartilhado',
+      mimeType: 'application/vnd.google-apps.document',
+      webViewLink: 'https://docs.google.com/document/u/0/d/1SharedPickedDoc00000005/edit'
+    }
+  ])
+
+  assert.equal(picked.length, 2)
+  assert.equal(picked[0].docId, '1SharedPickedDoc00000004')
+  assert.equal(picked[0].isNativeGoogleDoc, true)
+  assert.equal(picked[0].isEditable, true)
+  assert.equal(picked[0].docUrl, 'https://docs.google.com/document/d/1SharedPickedDoc00000004/edit')
+
+  assert.equal(picked[1].docId, '1SharedPickedDoc00000005')
+  assert.equal(picked[1].isNativeGoogleDoc, true)
+})
+
+test('extractPickerCallbackPayload suporta constantes da API do Google Picker e objetos simples', () => {
+  const mockPickerApi = {
+    Response: { ACTION: 'action_key', DOCUMENTS: 'docs_key' },
+    Action: { PICKED: 'PICKED_ENUM', CANCEL: 'CANCEL_ENUM', LOADED: 'LOADED_ENUM' }
+  }
+
+  const pickedWithEnum = extractPickerCallbackPayload(
+    {
+      action_key: 'PICKED_ENUM',
+      docs_key: [
+        {
+          id: '1EnumPickedDoc0000000006',
+          name: 'Ata Reunião',
+          mimeType: 'application/vnd.google-apps.document'
+        }
+      ]
+    },
+    mockPickerApi
+  )
+  assert.equal(pickedWithEnum.type, 'picked')
+  assert.equal(pickedWithEnum.files.length, 1)
+  assert.equal(pickedWithEnum.files[0].docId, '1EnumPickedDoc0000000006')
+
+  assert.deepEqual(extractPickerCallbackPayload({ action_key: 'CANCEL_ENUM' }, mockPickerApi), {
+    type: 'cancel',
+    files: []
+  })
+  assert.deepEqual(extractPickerCallbackPayload({ action_key: 'LOADED_ENUM' }, mockPickerApi), {
+    type: 'loaded',
+    files: []
+  })
+  assert.deepEqual(extractPickerCallbackPayload({ action: 'cancel' }), {
+    type: 'cancel',
+    files: []
+  })
+  assert.deepEqual(extractPickerCallbackPayload({ action: 'loaded' }), {
+    type: 'loaded',
+    files: []
+  })
+  assert.deepEqual(extractPickerCallbackPayload({ action: 'something_else' }), {
+    type: 'other',
+    files: []
+  })
+})
+
+test('findNewlyAuthorizedDriveFiles retorna apenas arquivos novos ordenando Docs nativos primeiro', () => {
+  const previousIds = new Set(['1ExistingDoc000000000001'])
+  const currentFiles = [
+    {
+      id: '1ExistingDoc000000000001',
+      name: 'Já existente',
+      mimeType: 'application/vnd.google-apps.document'
+    },
+    {
+      id: 'folder-ignored-0000000000',
+      name: 'Pasta Compartilhada',
+      mimeType: 'application/vnd.google-apps.folder'
+    },
+    {
+      id: '1MetaJsonDoc000000000002',
+      name: '.caqdas-dados.json',
+      mimeType: 'application/json'
+    },
+    {
+      id: '1NewPdf00000000000000003',
+      name: 'Anexo.pdf',
+      mimeType: 'application/pdf',
+      modifiedTime: '2026-12-04T15:00:00Z'
+    },
+    {
+      id: '1NewDocx0000000000000004',
+      name: 'Entrevista Nova.docx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      modifiedTime: '2026-12-04T14:00:00Z'
+    },
+    {
+      id: '1NewGdoc0000000000000005',
+      name: 'PREJUIZOS+MATEMATICOS-PROFESSORES',
+      mimeType: 'application/vnd.google-apps.document',
+      modifiedTime: '2026-12-04T12:00:00Z'
+    }
+  ]
+
+  const newlyAuthorized = findNewlyAuthorizedDriveFiles(previousIds, currentFiles)
+  assert.deepEqual(
+    newlyAuthorized.map((f) => f.docId),
+    [
+      '1NewGdoc0000000000000005',
+      '1NewDocx0000000000000004',
+      '1NewPdf00000000000000003'
+    ]
+  )
+  assert.equal(newlyAuthorized[0].isNativeGoogleDoc, true)
+  assert.equal(newlyAuthorized[0].isEditable, true)
+  assert.equal(newlyAuthorized[0].source, 'drive')
+  assert.equal(newlyAuthorized[1].isEditable, true)
+  assert.equal(newlyAuthorized[2].isEditable, false)
 })

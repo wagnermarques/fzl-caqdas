@@ -939,7 +939,13 @@ export class CaqdasPersonalCloudDocsController extends FzlPersonalCloudDocsContr
         title,
         multiselect
       })
-      return { success: true, cancelled: Boolean(res?.cancelled), files: res?.files || [] }
+      return {
+        success: true,
+        cancelled: Boolean(res?.cancelled),
+        recoverViaDriveList: Boolean(res?.recoverViaDriveList),
+        openUrlFallback: Boolean(res?.openUrlFallback),
+        files: res?.files || []
+      }
     } catch (err) {
       return { success: false, error: err?.message || String(err), files: [] }
     }
@@ -1010,10 +1016,10 @@ export class CaqdasPersonalCloudDocsController extends FzlPersonalCloudDocsContr
         pageToken = data.nextPageToken || ''
       } while (pageToken)
 
-      // Também inclui Google Docs autorizados ao app em qualquer pasta do Drive (ex.: selecionados via Picker).
-      const docsQuery = encodeURIComponent("mimeType='application/vnd.google-apps.document' and trashed=false")
+      // Também inclui arquivos autorizados ao app em qualquer pasta do Drive (ex.: selecionados via Picker).
+      const docsQuery = encodeURIComponent("mimeType!='application/vnd.google-apps.folder' and trashed=false")
       const docsUrl =
-        `https://www.googleapis.com/drive/v3/files?q=${docsQuery}&pageSize=100&orderBy=modifiedTime%20desc` +
+        `https://www.googleapis.com/drive/v3/files?q=${docsQuery}&pageSize=200&orderBy=modifiedTime%20desc` +
         '&supportsAllDrives=true&includeItemsFromAllDrives=true' +
         '&fields=files(id,name,mimeType,size,createdTime,modifiedTime,webViewLink)'
       const docsRes = await fetch(docsUrl, { headers: { Authorization: `Bearer ${token}` } })

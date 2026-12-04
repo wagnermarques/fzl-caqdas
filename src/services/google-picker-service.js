@@ -2,10 +2,12 @@
  * Carregador dinâmico e wrapper do Google Picker API para seleção de arquivos
  * pré-existentes no Google Drive mantendo o escopo OAuth não-sensível `drive.file`.
  */
-import { normalizePickedGoogleDriveDocs } from './google-docs-utils.js'
+import { extractPickerCallbackPayload } from './google-docs-utils.js'
 
 const GAPI_SCRIPT_ID = 'fzl-google-gapi-sdk'
 const GAPI_SCRIPT_URL = 'https://apis.google.com/js/api.js'
+const PICKER_HELPER_ID = 'fzl-google-picker-helper'
+const PICKER_DOM_SELECTOR = '.picker-dialog, .picker-dialog-bg, .picker-modal-background'
 const EDITABLE_PICKER_MIMES = [
   'application/vnd.google-apps.document',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -17,6 +19,189 @@ const EDITABLE_PICKER_MIMES = [
 ].join(',')
 
 let pickerLoadPromise = null
+let activePickerSession = null
+let pickerSessionSeq = 0
+
+function cleanupPickerDomArtifacts(expectedSessionSeq = pickerSessionSeq) {
+  if (typeof document === 'undefined') return
+  document.getElementById(PICKER_HELPER_ID)?.remove()
+  if (expectedSessionSeq !== pickerSessionSeq) return
+  document.querySelectorAll(PICKER_DOM_SELECTOR).forEach((el) => el.remove())
+}
+
+function teardownPicker(picker, sessionSeq) {
+  try {
+    picker?.setVisible?.(false)
+  } catch {
+    // Ignore Picker visibility errors during teardown
+  }
+  try {
+    picker?.dispose?.()
+  } catch {
+    // Ignore Picker dispose errors
+  }
+  cleanupPickerDomArtifacts(sessionSeq)
+  if (typeof setTimeout === 'function') {
+    setTimeout(() => cleanupPickerDomArtifacts(sessionSeq), 0)
+  }
+}
+
+function createHelperButton(text, { primary = false, subtle = false, onClick } = {}) {
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.textContent = text
+  Object.assign(btn.style, {
+    font: 'inherit',
+    fontSize: '12px',
+    fontWeight: '600',
+    padding: '5px 10px',
+    borderRadius: '8px',
+    cursor: 'pointer',
+    border: primary ? '1px solid #006a6a' : '1px solid #cbd5e1',
+    background: primary ? '#006a6a' : subtle ? '#f8fafc' : '#ffffff',
+    color: primary ? '#ffffff' : '#0f172a'
+  })
+  if (onClick) {
+    btn.addEventListener('click', onClick)
+  }
+  return btn
+}
+
+function mountPickerHelperBar({ onClose, onRecoverDrive, onPasteUrl } = {}) {
+  if (typeof document === 'undefined' || !document.body) {
+    return { element: null, expandHelp: () => {}, remove: () => {} }
+  }
+  document.getElementById(PICKER_HELPER_ID)?.remove()
+
+  const root = document.createElement('div')
+  root.id = PICKER_HELPER_ID
+  root.setAttribute('role', 'region')
+  root.setAttribute('aria-label', 'Ajuda do seletor Google Drive')
+  Object.assign(root.style, {
+    position: 'fixed',
+    top: '10px',
+    left: '50%',
+    transform: 'translateX(-50%)',
+    zIndex: '2147483647',
+    maxWidth: 'min(760px, calc(100vw - 24px))',
+    background: '#ffffff',
+    border: '1px solid #99d5d0',
+    borderRadius: '12px',
+    boxShadow: '0 10px 28px rgba(15, 23, 42, 0.22)',
+    padding: '8px 12px',
+    fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+    color: '#0f172a',
+    fontSize: '13px',
+    boxSizing: 'border-box'
+  })
+
+  const topRow = document.createElement('div')
+  Object.assign(topRow.style, {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '8px',
+    flexWrap: 'wrap'
+  })
+
+  const label = document.createElement('span')
+  label.textContent = 'Seletor Google Drive'
+  Object.assign(label.style, {
+    fontWeight: '700',
+    color: '#006a6a'
+  })
+
+  const topActions = document.createElement('div')
+  Object.assign(topActions.style, {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    flexWrap: 'wrap'
+  })
+
+  const drawer = document.createElement('div')
+  drawer.style.display = 'none'
+  Object.assign(drawer.style, {
+    marginTop: '8px',
+    paddingTop: '8px',
+    borderTop: '1px solid #e2e8f0',
+    fontSize: '12.5px',
+    lineHeight: '1.45',
+    color: '#334155'
+  })
+
+  const helpMsg = document.createElement('p')
+  helpMsg.textContent =
+    'Se o Google Picker pedir "Fazer login" ou o botão "Selecionar" não responder na janela aberta, cookies de terceiros estão bloqueados (no Brave, clique no ícone do leão laranja no canto superior direito e desative os Escudos para este site; no Chrome/Safari, permita cookies de terceiros).'
+  Object.assign(helpMsg.style, {
+    margin: '0 0 8px 0'
+  })
+
+  const drawerActions = document.createElement('div')
+  Object.assign(drawerActions.style, {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    flexWrap: 'wrap'
+  })
+
+  const recoverBtn = createHelperButton('Verificar arquivo selecionado no Drive', {
+    primary: true,
+    onClick: () => onRecoverDrive?.()
+  })
+  const pasteBtn = createHelperButton('Colar link do Google Docs', {
+    onClick: () => onPasteUrl?.()
+  })
+  const drawerCloseBtn = createHelperButton('Fechar seletor', {
+    subtle: true,
+    onClick: () => onClose?.()
+  })
+  drawerActions.append(recoverBtn, pasteBtn, drawerCloseBtn)
+  drawer.append(helpMsg, drawerActions)
+
+  const expandHelp = () => {
+    drawer.style.display = 'block'
+    toggleHelpBtn.textContent = 'Ocultar ajuda'
+  }
+
+  const toggleHelpBtn = createHelperButton('Pediu "Fazer login" ou não seleciona?', {
+    subtle: true,
+    onClick: () => {
+      if (drawer.style.display === 'none') {
+        expandHelp()
+      } else {
+        drawer.style.display = 'none'
+        toggleHelpBtn.textContent = 'Pediu "Fazer login" ou não seleciona?'
+      }
+    }
+  })
+
+  const closeBtn = createHelperButton('✕ Fechar seletor', {
+    onClick: () => onClose?.()
+  })
+
+  topActions.append(toggleHelpBtn, closeBtn)
+  topRow.append(label, topActions)
+  root.append(topRow, drawer)
+  document.body.appendChild(root)
+
+  return {
+    element: root,
+    expandHelp,
+    remove: () => root.remove()
+  }
+}
+
+/**
+ * Fecha imediatamente qualquer janela ativa do Google Picker aberta pelo app.
+ */
+export function closeActiveGoogleDrivePicker() {
+  if (activePickerSession) {
+    activePickerSession.close()
+  } else {
+    cleanupPickerDomArtifacts(pickerSessionSeq)
+  }
+}
 
 function ensureGapiScript(timeoutMs) {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -139,6 +324,8 @@ export async function openGoogleDrivePicker({
   }
 
   const pickerApi = await loadGooglePickerApi()
+  closeActiveGoogleDrivePicker()
+  const sessionSeq = ++pickerSessionSeq
   const effectiveOrigin = origin || `${window.location.protocol}//${window.location.host}`
   const listMode = pickerApi.DocsViewMode?.LIST || null
 
@@ -183,6 +370,60 @@ export async function openGoogleDrivePicker({
 
   return new Promise((resolve, reject) => {
     let settled = false
+    let picker = null
+    let lostFocusWhileOpen = false
+    let helperBar = null
+
+    const onWindowBlur = () => {
+      if (!settled) lostFocusWhileOpen = true
+    }
+
+    const onWindowFocus = () => {
+      if (!settled && lostFocusWhileOpen) {
+        helperBar?.expandHelp?.()
+      }
+    }
+
+    const onKeyDown = (e) => {
+      if (!settled && e.key === 'Escape') {
+        e.preventDefault?.()
+        finish({ cancelled: true, files: [] })
+      }
+    }
+
+    const cleanupSession = () => {
+      window.removeEventListener('blur', onWindowBlur)
+      window.removeEventListener('focus', onWindowFocus)
+      window.removeEventListener('keydown', onKeyDown, true)
+      if (activePickerSession === currentSession) {
+        activePickerSession = null
+      }
+      helperBar?.remove?.()
+      teardownPicker(picker, sessionSeq)
+    }
+
+    const finish = (result) => {
+      if (settled) return
+      settled = true
+      cleanupSession()
+      resolve(result)
+    }
+
+    const currentSession = {
+      close: () => finish({ cancelled: true, files: [] })
+    }
+    activePickerSession = currentSession
+
+    window.addEventListener('blur', onWindowBlur)
+    window.addEventListener('focus', onWindowFocus)
+    window.addEventListener('keydown', onKeyDown, true)
+
+    helperBar = mountPickerHelperBar({
+      onClose: () => finish({ cancelled: true, files: [] }),
+      onRecoverDrive: () => finish({ cancelled: false, recoverViaDriveList: true, files: [] }),
+      onPasteUrl: () => finish({ cancelled: true, openUrlFallback: true, files: [] })
+    })
+
     try {
       const builder = new pickerApi.PickerBuilder()
         .setOAuthToken(token)
@@ -197,15 +438,14 @@ export async function openGoogleDrivePicker({
         .addView(allDocsView)
         .setCallback((data) => {
           if (settled) return
-          if (data?.action === pickerApi.Action.PICKED) {
-            settled = true
-            resolve({
+          const payload = extractPickerCallbackPayload(data, pickerApi)
+          if (payload.type === 'picked') {
+            finish({
               cancelled: false,
-              files: normalizePickedGoogleDriveDocs(data.docs || [])
+              files: payload.files
             })
-          } else if (data?.action === pickerApi.Action.CANCEL) {
-            settled = true
-            resolve({ cancelled: true, files: [] })
+          } else if (payload.type === 'cancel') {
+            finish({ cancelled: true, files: [] })
           }
         })
 
@@ -219,11 +459,12 @@ export async function openGoogleDrivePicker({
         builder.enableFeature(pickerApi.Feature.MULTISELECT_ENABLED)
       }
 
-      const picker = builder.build()
+      picker = builder.build()
       picker.setVisible(true)
     } catch (err) {
       if (!settled) {
         settled = true
+        cleanupSession()
         reject(err)
       }
     }

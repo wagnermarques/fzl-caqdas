@@ -4,6 +4,7 @@
  */
 
 const GOOGLE_DOC_MIME = 'application/vnd.google-apps.document'
+const GOOGLE_DOC_URL_RE = /docs\.google\.com\/document\/(?:u\/\d+\/)?d\//i
 
 const EDITABLE_MIME_TYPES = new Set([
   GOOGLE_DOC_MIME,
@@ -28,14 +29,14 @@ export function extractGoogleDocFileId(urlOrId) {
   const raw = urlOrId.trim()
   if (!raw || /^1docs_/i.test(raw)) return null
 
-  const docMatch = raw.match(/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]+)/i)
+  const docMatch = raw.match(/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/i)
   if (docMatch?.[1] && !/^1docs_/i.test(docMatch[1])) {
     return docMatch[1]
   }
 
   const genericMatch =
-    raw.match(/docs\.google\.com\/(?:spreadsheets|presentation)\/d\/([a-zA-Z0-9_-]+)/i) ||
-    raw.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) ||
+    raw.match(/docs\.google\.com\/(?:spreadsheets|presentation)\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/i) ||
+    raw.match(/drive\.google\.com\/file\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/i) ||
     raw.match(/[?&]id=([a-zA-Z0-9_-]{20,})/i)
   if (genericMatch?.[1] && !/^1docs_/i.test(genericMatch[1])) {
     return genericMatch[1]
@@ -86,7 +87,7 @@ export function isGoogleDocEditableFile({ mimeType = '', name = '', url = '' } =
   if (cleanName === '.caqdas-dados' || /^\.caqdas-.*\.json$/i.test(cleanName)) return false
 
   if (mime === GOOGLE_DOC_MIME) return true
-  if (/docs\.google\.com\/document\/d\//i.test(cleanUrl)) return true
+  if (GOOGLE_DOC_URL_RE.test(cleanUrl)) return true
   if (EDITABLE_MIME_TYPES.has(mime)) return true
   if (EDITABLE_EXT_RE.test(cleanName)) return true
 
@@ -110,15 +111,19 @@ export function normalizePickedGoogleDriveDocs(rawDocs = []) {
 
   for (const doc of Array.isArray(rawDocs) ? rawDocs : []) {
     if (!doc || isIgnoredDriveEntry(doc)) continue
-    const docId = extractGoogleDocFileId(doc.id || doc.url || doc.webViewLink)
+    const docId =
+      extractGoogleDocFileId(doc.id) ||
+      extractGoogleDocFileId(doc.url) ||
+      extractGoogleDocFileId(doc.webViewLink) ||
+      extractGoogleDocFileId(doc.embedUrl)
     if (!docId || seen.has(docId)) continue
     seen.add(docId)
 
     const mimeType = String(doc.mimeType || '').trim()
     const name = String(doc.name || doc.title || docId).trim()
-    const rawUrl = String(doc.url || doc.webViewLink || '').trim()
+    const rawUrl = String(doc.url || doc.webViewLink || doc.embedUrl || '').trim()
     const isNativeGoogleDoc =
-      mimeType.toLowerCase() === GOOGLE_DOC_MIME || /docs\.google\.com\/document\/d\//i.test(rawUrl)
+      mimeType.toLowerCase() === GOOGLE_DOC_MIME || GOOGLE_DOC_URL_RE.test(rawUrl)
     const isEditable = isGoogleDocEditableFile({ mimeType, name, url: rawUrl })
     const docUrl = isNativeGoogleDoc ? buildGoogleDocsEditUrl(docId) : rawUrl || buildGoogleDocsEditUrl(docId)
     const webViewLink = rawUrl || docUrl
@@ -147,6 +152,102 @@ export function normalizePickedGoogleDriveDocs(rawDocs = []) {
   }
 
   return out
+}
+
+/**
+ * Extrai e normaliza o payload do callback oficial do Google Picker (`data`).
+ */
+export function extractPickerCallbackPayload(data, pickerApi = null) {
+  const actionKey = pickerApi?.Response?.ACTION || 'action'
+  const docsKey = pickerApi?.Response?.DOCUMENTS || 'docs'
+  const rawAction = data?.[actionKey] ?? data?.action
+  const normalizedAction = String(rawAction || '').trim().toLowerCase()
+  const rawDocs = data?.[docsKey] ?? data?.docs ?? []
+
+  if (
+    (pickerApi?.Action?.PICKED && rawAction === pickerApi.Action.PICKED) ||
+    normalizedAction === 'picked'
+  ) {
+    return {
+      type: 'picked',
+      files: normalizePickedGoogleDriveDocs(rawDocs)
+    }
+  }
+
+  if (
+    (pickerApi?.Action?.CANCEL && rawAction === pickerApi.Action.CANCEL) ||
+    normalizedAction === 'cancel'
+  ) {
+    return { type: 'cancel', files: [] }
+  }
+
+  if (
+    (pickerApi?.Action?.LOADED && rawAction === pickerApi.Action.LOADED) ||
+    normalizedAction === 'loaded'
+  ) {
+    return { type: 'loaded', files: [] }
+  }
+
+  return { type: 'other', files: [] }
+}
+
+/**
+ * Identifica arquivos recém-autorizados no Google Drive comparando a listagem atual
+ * com os IDs previamente conhecidos (útil para recuperar seleções caso o iframe do Picker
+ * sofra bloqueio de cookies de terceiros).
+ */
+export function findNewlyAuthorizedDriveFiles(previousIds = [], currentFiles = []) {
+  const known = new Set()
+  for (const entry of previousIds || []) {
+    const clean = extractGoogleDocFileId(entry) || String(entry || '').trim()
+    if (clean) known.add(clean)
+  }
+
+  const out = []
+  const seen = new Set()
+  for (const f of Array.isArray(currentFiles) ? currentFiles : []) {
+    if (!f || isIgnoredDriveEntry(f)) continue
+    const docId =
+      extractGoogleDocFileId(f.docId) ||
+      extractGoogleDocFileId(f.id) ||
+      extractGoogleDocFileId(f.webViewLink) ||
+      extractGoogleDocFileId(f.docUrl)
+    if (!docId || known.has(docId) || seen.has(docId)) continue
+    seen.add(docId)
+
+    const mimeType = String(f.mimeType || '').trim()
+    const title = String(f.title || f.name || docId).trim()
+    const rawUrl = String(f.webViewLink || f.docUrl || f.url || '').trim()
+    const isNativeGoogleDoc =
+      mimeType.toLowerCase() === GOOGLE_DOC_MIME || GOOGLE_DOC_URL_RE.test(rawUrl)
+    const isEditable =
+      typeof f.isEditable === 'boolean'
+        ? f.isEditable
+        : isGoogleDocEditableFile({ mimeType, name: title, url: rawUrl })
+    const docUrl = isNativeGoogleDoc ? buildGoogleDocsEditUrl(docId) : rawUrl || buildGoogleDocsEditUrl(docId)
+    const webViewLink = rawUrl || docUrl
+
+    out.push({
+      docId,
+      title,
+      docUrl,
+      webViewLink,
+      mimeType,
+      isNativeGoogleDoc,
+      isEditable,
+      modifiedTime: String(f.modifiedTime || f.createdTime || ''),
+      source: 'drive'
+    })
+  }
+
+  return out.sort((a, b) => {
+    if (a.isNativeGoogleDoc !== b.isNativeGoogleDoc) return a.isNativeGoogleDoc ? -1 : 1
+    if (a.isEditable !== b.isEditable) return a.isEditable ? -1 : 1
+    const timeA = a.modifiedTime || ''
+    const timeB = b.modifiedTime || ''
+    if (timeA !== timeB) return timeB.localeCompare(timeA)
+    return a.title.localeCompare(b.title, 'pt-BR', { sensitivity: 'base' })
+  })
 }
 
 /**
@@ -198,7 +299,7 @@ export function buildSelectableGoogleDocsList({
     const mimeType = String(f.mimeType || '').trim()
     const isNativeGoogleDoc = mimeType.toLowerCase() === GOOGLE_DOC_MIME
     const docUrl =
-      isNativeGoogleDoc || /docs\.google\.com\/document\/d\//i.test(String(f.webViewLink || ''))
+      isNativeGoogleDoc || GOOGLE_DOC_URL_RE.test(String(f.webViewLink || ''))
         ? buildGoogleDocsEditUrl(docId)
         : String(f.webViewLink || buildGoogleDocsEditUrl(docId))
     ensureEntry(docId, {
@@ -224,7 +325,7 @@ export function buildSelectableGoogleDocsList({
     const mimeType = String(d.mimeType || '').trim()
     const url = String(d.externalViewerUrl || '')
     const isNativeGoogleDoc =
-      mimeType.toLowerCase() === GOOGLE_DOC_MIME || /docs\.google\.com\/document\/d\//i.test(url)
+      mimeType.toLowerCase() === GOOGLE_DOC_MIME || GOOGLE_DOC_URL_RE.test(url)
     const docUrl = isNativeGoogleDoc ? buildGoogleDocsEditUrl(docId) : url || buildGoogleDocsEditUrl(docId)
     const hasExisting = byDocId.has(docId)
     ensureEntry(docId, {
@@ -256,7 +357,7 @@ export function buildSelectableGoogleDocsList({
     const isNativeGoogleDoc =
       typeof link.isNativeGoogleDoc === 'boolean'
         ? link.isNativeGoogleDoc
-        : !mimeType || mimeType.toLowerCase() === GOOGLE_DOC_MIME || /docs\.google\.com\/document\/d\//i.test(rawUrl)
+        : !mimeType || mimeType.toLowerCase() === GOOGLE_DOC_MIME || GOOGLE_DOC_URL_RE.test(rawUrl)
     const isEditable =
       typeof link.isEditable === 'boolean'
         ? link.isEditable

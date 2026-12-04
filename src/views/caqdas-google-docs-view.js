@@ -10,8 +10,10 @@ import { CaqdasPersonalCloudDocsController } from '../controllers/caqdas-control
 import {
   extractGoogleDocFileId,
   buildGoogleDocsEditUrl,
-  buildSelectableGoogleDocsList
+  buildSelectableGoogleDocsList,
+  findNewlyAuthorizedDriveFiles
 } from '../services/google-docs-utils.js'
+import { closeActiveGoogleDrivePicker } from '../services/google-picker-service.js'
 
 const SAVED_LINKS_KEY = 'google_docs_links_v1'
 
@@ -328,6 +330,30 @@ export class CaqdasGoogleDocsView extends LitElement {
       color: #b91c1c;
     }
 
+    .status-banner-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .editor-panel:focus {
+      outline: none;
+    }
+
+    .editor-panel.just-selected {
+      border-color: #006a6a;
+      box-shadow: 0 0 0 3px rgba(0, 106, 106, 0.18);
+      transition: box-shadow 0.25s ease, border-color 0.25s ease;
+    }
+
+    .preview-hint {
+      margin: 10px 0 0;
+      font-size: 0.8rem;
+      color: #475569;
+      line-height: 1.45;
+    }
+
     .append-box {
       margin-top: 16px;
       border: 1px solid #cbd5e1;
@@ -409,7 +435,9 @@ export class CaqdasGoogleDocsView extends LitElement {
     appendTitle: { state: true },
     appendText: { state: true },
     appendFeedback: { state: true },
-    copiedAppendText: { state: true }
+    copiedAppendText: { state: true },
+    editorHighlighted: { state: true },
+    showCookieTroubleshootActions: { state: true }
   }
 
   constructor() {
@@ -439,6 +467,9 @@ export class CaqdasGoogleDocsView extends LitElement {
     this.appendText = ''
     this.appendFeedback = ''
     this.copiedAppendText = false
+    this.editorHighlighted = false
+    this.showCookieTroubleshootActions = false
+    this._highlightTimer = null
   }
 
   connectedCallback() {
@@ -465,6 +496,11 @@ export class CaqdasGoogleDocsView extends LitElement {
     this._unsubUserData?.()
     window.removeEventListener('caqdas-data-changed', this._onDataChanged)
     window.removeEventListener('caqdas-project-changed', this._onDataChanged)
+    if (this._highlightTimer) {
+      clearTimeout(this._highlightTimer)
+      this._highlightTimer = null
+    }
+    closeActiveGoogleDrivePicker()
   }
 
   _readSavedLinks() {
@@ -591,9 +627,62 @@ export class CaqdasGoogleDocsView extends LitElement {
     this._writeSavedLinks(Array.from(linkMap.values()))
   }
 
+  _closeAllDialogs() {
+    closeActiveGoogleDrivePicker()
+    this.showPickerConfig = false
+    this.showCreateForm = false
+    this.showUrlLinkForm = false
+    this.manualUrlError = ''
+    this.showCookieTroubleshootActions = false
+  }
+
+  async _presentDocumentForEditing(doc, { statusMessage = '' } = {}) {
+    if (!doc?.docId) return
+    this._closeAllDialogs()
+    this.searchQuery = ''
+    if (doc.isEditable === false && this.onlyEditable) {
+      this.onlyEditable = false
+    }
+    this.selectedDocId = doc.docId
+    this.showPreview = true
+    this.statusTone = 'info'
+    this.statusMessage = statusMessage || `✔ "${doc.title || 'Documento'}" selecionado e pronto para edição.`
+
+    if (this._highlightTimer) {
+      clearTimeout(this._highlightTimer)
+    }
+    this.editorHighlighted = true
+    this._highlightTimer = setTimeout(() => {
+      this.editorHighlighted = false
+      this._highlightTimer = null
+    }, 1800)
+
+    await this.updateComplete
+    const editorPanel = this.shadowRoot?.getElementById('editor-panel')
+    editorPanel?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+    editorPanel?.focus?.({ preventScroll: true })
+  }
+
+  async _openUrlFallbackFocus() {
+    this._closeAllDialogs()
+    this.selectedDocId = ''
+    this.showUrlLinkForm = true
+    await this.updateComplete
+    const urlInput = this.shadowRoot?.querySelector('.url-inline-form input')
+    urlInput?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+    urlInput?.focus?.()
+  }
+
   async _pickFromGoogleDrive() {
     if (this.pickingDrive) return
+    this._closeAllDialogs()
     this.pickingDrive = true
+    const beforeIds = new Set([
+      ...this._getMergedList().map((item) => item.docId),
+      ...(this.driveFiles || [])
+        .map((f) => extractGoogleDocFileId(f?.id || f?.docId || f?.webViewLink))
+        .filter(Boolean)
+    ])
     try {
       const res = await this.cloudController.pickGoogleDriveFiles({ multiselect: true })
       if (res.needsApiKey) {
@@ -612,21 +701,42 @@ export class CaqdasGoogleDocsView extends LitElement {
             : `Não foi possível abrir o seletor do Google Drive: ${res.error}`
         return
       }
+      if (res.openUrlFallback) {
+        await this._openUrlFallbackFocus()
+        this.statusTone = 'info'
+        this.statusMessage = 'Cole abaixo o link ou ID do Google Docs que deseja editar.'
+        return
+      }
+      if (res.recoverViaDriveList) {
+        await this._loadDriveFiles({ interactive: true })
+        const newlyAuthorized = findNewlyAuthorizedDriveFiles(beforeIds, this.driveFiles)
+        if (newlyAuthorized.length > 0) {
+          await this._presentDocumentForEditing(newlyAuthorized[0], {
+            statusMessage: `✔ "${newlyAuthorized[0].title}" encontrado no Google Drive e aberto para edição.`
+          })
+        } else {
+          this.statusTone = 'warn'
+          this.showCookieTroubleshootActions = true
+          this.statusMessage =
+            'O navegador bloqueou os cookies de terceiros no seletor do Google (no Brave, clique no ícone do leão laranja no canto superior direito e desative os Escudos para este site; no Chrome/Safari, permita cookies de terceiros). Você também pode colar o link do documento ao lado.'
+        }
+        return
+      }
       if (res.cancelled || !res.files?.length) {
         return
       }
 
-      this._mergePickedFiles(res.files)
       const first = res.files[0]
-      this.selectedDocId = first.docId
       if (!first.isEditable && this.onlyEditable) {
         this.onlyEditable = false
       }
-      this.statusTone = 'info'
-      this.statusMessage =
-        res.files.length === 1
-          ? `✔ "${first.title}" selecionado do Google Drive e pronto para edição.`
-          : `✔ ${res.files.length} arquivos selecionados do Google Drive. Exibindo "${first.title}".`
+      this._mergePickedFiles(res.files)
+      await this._presentDocumentForEditing(first, {
+        statusMessage:
+          res.files.length === 1
+            ? `✔ "${first.title}" selecionado do Google Drive e pronto para edição.`
+            : `✔ ${res.files.length} arquivos selecionados do Google Drive. Exibindo "${first.title}".`
+      })
     } finally {
       this.pickingDrive = false
     }
@@ -680,11 +790,18 @@ export class CaqdasGoogleDocsView extends LitElement {
         return
       }
       this.driveFiles = [res.file, ...this.driveFiles]
-      this.selectedDocId = res.file.id
       this.newDocTitle = ''
-      this.showCreateForm = false
-      this.statusTone = 'info'
-      this.statusMessage = `✔ Documento "${res.file.name}" criado no Google Drive e selecionado para edição.`
+      await this._presentDocumentForEditing(
+        {
+          docId: res.file.id,
+          title: res.file.name,
+          docUrl: res.file.webViewLink,
+          isEditable: true
+        },
+        {
+          statusMessage: `✔ Documento "${res.file.name}" criado no Google Drive e selecionado para edição.`
+        }
+      )
     } finally {
       this.creatingDoc = false
     }
@@ -723,9 +840,16 @@ export class CaqdasGoogleDocsView extends LitElement {
       this._writeSavedLinks(nextLinks)
     }
 
-    this.selectedDocId = cleanId
-    this.statusTone = 'info'
-    this.statusMessage = '✔ Documento vinculado e selecionado para edição.'
+    const mergedItem = this._getMergedList().find((item) => item.docId === cleanId)
+    void this._presentDocumentForEditing(
+      mergedItem || {
+        docId: cleanId,
+        title: `Google Doc (${cleanId.slice(0, 8)}…)`,
+        docUrl: buildGoogleDocsEditUrl(cleanId) || docUrl,
+        isEditable: true
+      },
+      { statusMessage: '✔ Documento vinculado e selecionado para edição.' }
+    )
   }
 
   _selectExcerptPreset(e) {
@@ -840,11 +964,7 @@ export class CaqdasGoogleDocsView extends LitElement {
           </md-outlined-button>
 
           <md-outlined-button
-            @click=${() => {
-              this.selectedDocId = ''
-              this.manualUrlError = ''
-              this.showUrlLinkForm = true
-            }}
+            @click=${() => void this._openUrlFallbackFocus()}
           >
             <md-icon slot="icon">add_link</md-icon>
             Vincular por URL
@@ -926,7 +1046,32 @@ export class CaqdasGoogleDocsView extends LitElement {
         : nothing}
 
       ${this.statusMessage
-        ? html`<div class="status-banner ${this.statusTone === 'warn' ? 'warn' : this.statusTone === 'error' ? 'error' : ''}">${this.statusMessage}</div>`
+        ? html`
+            <div class="status-banner ${this.statusTone === 'warn' ? 'warn' : this.statusTone === 'error' ? 'error' : ''}">
+              <div>${this.statusMessage}</div>
+              ${this.showCookieTroubleshootActions
+                ? html`
+                    <div class="status-banner-actions">
+                      <button
+                        type="button"
+                        class="mini-btn primary"
+                        ?disabled=${this.pickingDrive}
+                        @click=${() => void this._pickFromGoogleDrive()}
+                      >
+                        Tentar novamente no Google Drive
+                      </button>
+                      <button
+                        type="button"
+                        class="mini-btn"
+                        @click=${() => void this._openUrlFallbackFocus()}
+                      >
+                        Colar link do Google Docs
+                      </button>
+                    </div>
+                  `
+                : nothing}
+            </div>
+          `
         : nothing}
 
       <div class="layout">
@@ -1011,7 +1156,11 @@ export class CaqdasGoogleDocsView extends LitElement {
         </div>
 
         <!-- Coluna Direita: Editor <fzl-google-doc-editor> ou estado vazio orientado à pesquisa -->
-        <div class="panel">
+        <div
+          id="editor-panel"
+          tabindex="-1"
+          class="panel editor-panel ${this.editorHighlighted ? 'just-selected' : ''}"
+        >
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
             <h2 style="margin: 0;">
               <md-icon>edit_document</md-icon>
@@ -1045,6 +1194,14 @@ export class CaqdasGoogleDocsView extends LitElement {
                   .googleTokenProvider=${() => this._resolveGoogleToken()}
                   @fzl-doc-change=${this._handleDocChange}
                 ></fzl-google-doc-editor>
+                ${this.showPreview
+                  ? html`
+                      <p class="preview-hint">
+                        Dica: se a prévia incorporada solicitar login devido ao bloqueio de cookies de terceiros (como o Shields no Brave), clique em
+                        <strong>Editar no Google Docs</strong> acima para abrir em uma aba própria ou permita cookies para este site.
+                      </p>
+                    `
+                  : nothing}
               `
             : html`
                 <div class="empty-research-card">
