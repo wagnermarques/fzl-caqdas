@@ -1,0 +1,478 @@
+/**
+ * Utilitários puros para compartilhamento de projetos e documentos+grifos,
+ * papéis de pesquisa (RBAC — incluindo Prof(a). Orientador(a)) e sincronização JSON.
+ * Sem dependências de DOM — testável diretamente via `node --test`.
+ */
+
+export const SHARE_POLICY_SCHEMA = 'caqdas-compartilhamento/v1'
+export const SHARED_DOCUMENT_SCHEMA = 'caqdas-documento-grifos/v1'
+
+export const SHARE_VISIBILITY_MODES = [
+  {
+    id: 'private',
+    label: 'Privado (apenas convidados)',
+    description: 'Apenas o pesquisador titular e pessoas explicitamente convidadas têm acesso.'
+  },
+  {
+    id: 'link_readonly',
+    label: 'Qualquer pessoa com o link (somente leitura)',
+    description: 'Quem receber o link pode visualizar diretamente no app sem login, em modo somente leitura.'
+  },
+  {
+    id: 'public',
+    label: 'Totalmente público (somente leitura)',
+    description: 'Visível sem login no app para qualquer pessoa (recomendado apenas após revisão ética CEP/LGPD).'
+  }
+]
+
+const VISIBILITY_SET = new Set(SHARE_VISIBILITY_MODES.map((m) => m.id))
+
+export const DEFAULT_SHARE_ROLES = [
+  {
+    id: 'owner',
+    label: 'Pesquisador(a) Titular',
+    shortLabel: 'Titular',
+    description: 'Controle total do projeto, corpus, grifos, hipóteses, membros e links de compartilhamento.',
+    badgeBg: '#ccfbf1',
+    badgeColor: '#0f766e',
+    canEdit: true,
+    isolated: false,
+    permissions: [
+      'view_all',
+      'edit_corpus',
+      'delete_corpus',
+      'edit_excerpts',
+      'edit_codebook',
+      'edit_hypotheses',
+      'edit_memos',
+      'edit_graph',
+      'add_advisor_notes',
+      'manage_members',
+      'manage_links'
+    ]
+  },
+  {
+    id: 'advisor',
+    label: 'Prof(a). Orientador(a)',
+    shortLabel: 'Orientador(a)',
+    description:
+      'Acompanha todo o estudo, registra notas de orientação, memos, revisões em hipóteses/códigos e sincroniza diretamente com o pesquisador titular.',
+    badgeBg: '#ede9fe',
+    badgeColor: '#5b21b6',
+    canEdit: true,
+    isolated: false,
+    permissions: [
+      'view_all',
+      'edit_codebook',
+      'edit_hypotheses',
+      'edit_memos',
+      'edit_graph',
+      'add_advisor_notes'
+    ]
+  },
+  {
+    id: 'co_researcher',
+    label: 'Co-pesquisador(a)',
+    shortLabel: 'Co-pesquisador(a)',
+    description:
+      'Colabora ativamente na codificação, grifos, hipóteses, memos e grafo, sincronizando alterações bidirecionalmente com o pesquisador titular.',
+    badgeBg: '#dbeafe',
+    badgeColor: '#1d4ed8',
+    canEdit: true,
+    isolated: false,
+    permissions: [
+      'view_all',
+      'edit_corpus',
+      'edit_excerpts',
+      'edit_codebook',
+      'edit_hypotheses',
+      'edit_memos',
+      'edit_graph'
+    ]
+  },
+  {
+    id: 'viewer',
+    label: 'Somente leitura',
+    shortLabel: 'Leitura',
+    description: 'Explora documentos, grifos, códigos, hipóteses e grafo dentro do app em modo isolado, sem alterar os dados originais.',
+    badgeBg: '#f1f5f9',
+    badgeColor: '#334155',
+    canEdit: false,
+    isolated: true,
+    permissions: ['view_all']
+  }
+]
+
+function buildRoleMap(roles = DEFAULT_SHARE_ROLES) {
+  const list = Array.isArray(roles) && roles.length > 0 ? roles : DEFAULT_SHARE_ROLES
+  return new Map(list.map((r) => [String(r.id).trim().toLowerCase(), r]))
+}
+
+/**
+ * Retorna os metadados de um papel de compartilhamento (fallback seguro para `viewer`).
+ */
+export function getShareRoleMeta(roleId, roles = DEFAULT_SHARE_ROLES) {
+  const map = buildRoleMap(roles)
+  const key = String(roleId || '').trim().toLowerCase()
+  return map.get(key) || map.get('viewer') || DEFAULT_SHARE_ROLES[DEFAULT_SHARE_ROLES.length - 1]
+}
+
+/**
+ * Verifica se um papel possui determinada permissão (`canRolePerform('advisor', 'add_advisor_notes')`).
+ */
+export function canRolePerform(roleId, permission, roles = DEFAULT_SHARE_ROLES) {
+  if (!permission) return false
+  const role = getShareRoleMeta(roleId, roles)
+  return Array.isArray(role?.permissions) && role.permissions.includes(String(permission))
+}
+
+/**
+ * Normaliza um membro convidado na política de compartilhamento.
+ */
+export function normalizeShareMember(raw, index = 0) {
+  const m = raw && typeof raw === 'object' ? raw : {}
+  const now = new Date().toISOString()
+  const email = String(m.email || '').trim().toLowerCase()
+  const githubLogin = String(m.githubLogin || '').trim().replace(/^@+/, '').toLowerCase()
+  const role = getShareRoleMeta(m.role || 'viewer').id
+  const statusRaw = String(m.status || 'pending').trim().toLowerCase()
+  const status = ['pending', 'active'].includes(statusRaw) ? statusRaw : 'pending'
+  const invitedAt = typeof m.invitedAt === 'string' && m.invitedAt ? m.invitedAt : now
+  const updatedAt = typeof m.updatedAt === 'string' && m.updatedAt ? m.updatedAt : invitedAt
+
+  return {
+    id: String(m.id || `member-${index + 1}`).trim(),
+    name: String(m.name || email || githubLogin || `Convidado ${index + 1}`).trim(),
+    email,
+    githubLogin,
+    role,
+    status,
+    invitedAt,
+    updatedAt
+  }
+}
+
+/**
+ * Normaliza um link de compartilhamento (de projeto inteiro ou de um documento+grifos específico).
+ */
+export function normalizeShareLink(raw, index = 0) {
+  const l = raw && typeof raw === 'object' ? raw : {}
+  const now = new Date().toISOString()
+  const targetType = l.targetType === 'document' ? 'document' : 'project'
+  const visibilityRaw = String(l.visibility || 'link_readonly').trim().toLowerCase()
+  const visibility = VISIBILITY_SET.has(visibilityRaw) ? visibilityRaw : 'link_readonly'
+  const role = getShareRoleMeta(l.role || 'viewer').id
+  const createdAt = typeof l.createdAt === 'string' && l.createdAt ? l.createdAt : now
+  const updatedAt = typeof l.updatedAt === 'string' && l.updatedAt ? l.updatedAt : createdAt
+
+  return {
+    id: String(l.id || `link-${index + 1}`).trim(),
+    targetType,
+    targetId: String(l.targetId || '').trim(),
+    targetTitle: String(l.targetTitle || '').trim(),
+    visibility,
+    role,
+    provider: String(l.provider || 'github').trim(),
+    externalId: String(l.externalId || '').trim(),
+    url: String(l.url || '').trim(),
+    requiresLogin: Boolean(l.requiresLogin ?? (visibility === 'private')),
+    createdAt,
+    updatedAt
+  }
+}
+
+function normalizeRevocationMarks(marks = []) {
+  const byId = new Map()
+  for (const raw of Array.isArray(marks) ? marks : []) {
+    const id = String(raw?.id || '').trim()
+    const revokedAt = typeof raw?.revokedAt === 'string' ? raw.revokedAt : ''
+    if (!id || !revokedAt) continue
+    const prev = byId.get(id)
+    if (!prev || revokedAt > prev.revokedAt) {
+      byId.set(id, { id, revokedAt })
+    }
+  }
+  return Array.from(byId.values())
+}
+
+/**
+ * Normaliza a política completa de compartilhamento de um projeto (`compartilhamento`).
+ */
+export function normalizeSharePolicy(raw) {
+  const p = raw && typeof raw === 'object' ? raw : {}
+  const visibilityRaw = String(p.visibility || 'private').trim().toLowerCase()
+  const visibility = VISIBILITY_SET.has(visibilityRaw) ? visibilityRaw : 'private'
+  const updatedAt = typeof p.updatedAt === 'string' && p.updatedAt ? p.updatedAt : '1970-01-01T00:00:00.000Z'
+
+  const members = (Array.isArray(p.members) ? p.members : [])
+    .filter(Boolean)
+    .map((m, i) => normalizeShareMember(m, i))
+
+  const links = (Array.isArray(p.links) ? p.links : [])
+    .filter(Boolean)
+    .map((l, i) => normalizeShareLink(l, i))
+
+  return {
+    schema: SHARE_POLICY_SCHEMA,
+    visibility,
+    ownerEmail: String(p.ownerEmail || '').trim().toLowerCase(),
+    ownerName: String(p.ownerName || '').trim(),
+    updatedAt,
+    members,
+    links,
+    revokedMembers: normalizeRevocationMarks(p.revokedMembers),
+    revokedLinks: normalizeRevocationMarks(p.revokedLinks)
+  }
+}
+
+/**
+ * Resolve o papel efetivo de um usuário autenticado (ou visitante anônimo) dentro de uma política.
+ */
+export function resolveUserRoleInPolicy(policy, identity = null) {
+  const norm = normalizeSharePolicy(policy)
+  const email = String(identity?.email || '').trim().toLowerCase()
+  const githubLogin = String(identity?.githubLogin || '').trim().replace(/^@+/, '').toLowerCase()
+
+  if (email && norm.ownerEmail && email === norm.ownerEmail) {
+    return getShareRoleMeta('owner')
+  }
+
+  if (email || githubLogin) {
+    const matched = norm.members.find(
+      (m) => (email && m.email && m.email === email) || (githubLogin && m.githubLogin && m.githubLogin === githubLogin)
+    )
+    if (matched) {
+      return getShareRoleMeta(matched.role)
+    }
+  }
+
+  if (norm.visibility === 'public' || norm.visibility === 'link_readonly') {
+    return getShareRoleMeta('viewer')
+  }
+
+  return null
+}
+
+function mergeVersionedCollection(localItems, remoteItems, revokedList, normalizeFn) {
+  const revokedMap = new Map(revokedList.map((r) => [r.id, r.revokedAt]))
+  const byId = new Map()
+  const order = []
+
+  for (let i = 0; i < localItems.length; i++) {
+    const item = normalizeFn(localItems[i], i)
+    byId.set(item.id, item)
+    order.push(item.id)
+  }
+
+  let added = 0
+  let updated = 0
+  let removed = 0
+
+  for (let i = 0; i < remoteItems.length; i++) {
+    const incoming = normalizeFn(remoteItems[i], order.length + i)
+    const revAt = revokedMap.get(incoming.id)
+    if (revAt && revAt >= incoming.updatedAt) continue
+
+    const existing = byId.get(incoming.id)
+    if (!existing) {
+      byId.set(incoming.id, incoming)
+      order.push(incoming.id)
+      added++
+    } else if (incoming.updatedAt > existing.updatedAt) {
+      byId.set(incoming.id, incoming)
+      updated++
+    }
+  }
+
+  const kept = []
+  for (const id of order) {
+    const item = byId.get(id)
+    if (!item) continue
+    const revAt = revokedMap.get(id)
+    if (revAt && revAt >= item.updatedAt) {
+      removed++
+      continue
+    }
+    kept.push(item)
+  }
+
+  return { items: kept, added, updated, removed }
+}
+
+/**
+ * Mescla a política de compartilhamento local com a remota (GitHub push/pull),
+ * mantendo edições mais recentes por `updatedAt` e respeitando revogações.
+ */
+export function mergeRemoteSharePolicy(localRaw, remoteRaw) {
+  const local = normalizeSharePolicy(localRaw)
+  const remote = normalizeSharePolicy(remoteRaw)
+
+  const revokedMembers = normalizeRevocationMarks([...local.revokedMembers, ...remote.revokedMembers])
+  const revokedLinks = normalizeRevocationMarks([...local.revokedLinks, ...remote.revokedLinks])
+
+  const membersRes = mergeVersionedCollection(local.members, remote.members, revokedMembers, normalizeShareMember)
+  const linksRes = mergeVersionedCollection(local.links, remote.links, revokedLinks, normalizeShareLink)
+
+  const remoteMetaNewer = remote.updatedAt > local.updatedAt
+  const visibility = remoteMetaNewer ? remote.visibility : local.visibility
+  const ownerEmail = remote.ownerEmail && (!local.ownerEmail || remoteMetaNewer) ? remote.ownerEmail : local.ownerEmail
+  const ownerName = remote.ownerName && (!local.ownerName || remoteMetaNewer) ? remote.ownerName : local.ownerName
+  const updatedAt = remoteMetaNewer ? remote.updatedAt : local.updatedAt
+
+  const changed =
+    remoteMetaNewer ||
+    membersRes.added > 0 ||
+    membersRes.updated > 0 ||
+    membersRes.removed > 0 ||
+    linksRes.added > 0 ||
+    linksRes.updated > 0 ||
+    linksRes.removed > 0 ||
+    revokedMembers.length !== local.revokedMembers.length ||
+    revokedLinks.length !== local.revokedLinks.length
+
+  return {
+    policy: {
+      schema: SHARE_POLICY_SCHEMA,
+      visibility,
+      ownerEmail,
+      ownerName,
+      updatedAt,
+      members: membersRes.items,
+      links: linksRes.items,
+      revokedMembers,
+      revokedLinks
+    },
+    changed,
+    membersAdded: membersRes.added,
+    membersUpdated: membersRes.updated,
+    membersRemoved: membersRes.removed,
+    linksAdded: linksRes.added,
+    linksUpdated: linksRes.updated,
+    linksRemoved: linksRes.removed
+  }
+}
+
+/**
+ * Empacota um único documento e todos os seus grifos (`quotations`), incluindo apenas
+ * os códigos/categorias referenciados e as relações internas do grafo para visualização
+ * pública sem login (ou importação no app).
+ */
+export function buildSharedDocumentPayload({
+  doc,
+  codes = [],
+  categories = [],
+  graph = null,
+  sharedBy = null,
+  visibility = 'public',
+  note = '',
+  projectName = ''
+} = {}) {
+  if (!doc || typeof doc !== 'object') {
+    throw new Error('Documento inválido para compartilhamento.')
+  }
+
+  const quotations = Array.isArray(doc.quotations) ? doc.quotations.filter(Boolean) : []
+  const quoteIds = new Set(quotations.map((q) => String(q.id || '')).filter(Boolean))
+  const usedCodeIds = new Set(quotations.map((q) => String(q.codeId || '')).filter(Boolean))
+
+  const referencedCodes = (Array.isArray(codes) ? codes : [])
+    .filter((c) => c?.id && usedCodeIds.has(String(c.id)))
+    .map((c) => ({
+      id: String(c.id),
+      name: String(c.name || ''),
+      color: String(c.color || '#006a6a'),
+      categoryId: c.categoryId ? String(c.categoryId) : null
+    }))
+
+  const usedCategoryIds = new Set(referencedCodes.map((c) => c.categoryId).filter(Boolean))
+  const referencedCategories = (Array.isArray(categories) ? categories : [])
+    .filter((cat) => cat?.id && usedCategoryIds.has(String(cat.id)))
+    .map((cat) => ({
+      id: String(cat.id),
+      name: String(cat.name || ''),
+      color: String(cat.color || '#006a6a'),
+      description: String(cat.description || '')
+    }))
+
+  const internalRelations = (Array.isArray(graph?.relations) ? graph.relations : []).filter(
+    (r) => r && quoteIds.has(String(r.sourceId || '')) && quoteIds.has(String(r.targetId || ''))
+  )
+
+  const visibilityClean = VISIBILITY_SET.has(String(visibility || '').toLowerCase())
+    ? String(visibility).toLowerCase()
+    : 'public'
+
+  return {
+    schema: SHARED_DOCUMENT_SCHEMA,
+    sharedAt: new Date().toISOString(),
+    visibility: visibilityClean,
+    requiresLogin: visibilityClean === 'private',
+    sharedBy: {
+      name: String(sharedBy?.name || '').trim(),
+      role: getShareRoleMeta(sharedBy?.role || 'owner').id
+    },
+    projectName: String(projectName || '').trim(),
+    note: String(note || '').trim(),
+    document: {
+      id: String(doc.id || ''),
+      title: String(doc.title || 'Documento compartilhado').trim(),
+      type: String(doc.type || 'text'),
+      extension: String(doc.extension || ''),
+      mimeType: String(doc.mimeType || ''),
+      participant: String(doc.participant || ''),
+      tags: Array.isArray(doc.tags) ? [...doc.tags] : [],
+      content: String(doc.content || ''),
+      ...(Array.isArray(doc.docxBlocks) && doc.docxBlocks.length > 0 ? { docxBlocks: doc.docxBlocks } : {}),
+      ...(doc.legislation ? { legislation: doc.legislation } : {}),
+      ...(doc.googleDriveFileId
+        ? {
+            remote: {
+              provider: doc.storageProvider === 'onedrive' ? 'onedrive' : 'google-drive',
+              fileId: String(doc.googleDriveFileId),
+              url: String(doc.externalViewerUrl || '')
+            }
+          }
+        : {})
+    },
+    quotations,
+    codes: referencedCodes,
+    categories: referencedCategories,
+    relations: internalRelations
+  }
+}
+
+/**
+ * Valida e normaliza um pacote `caqdas-documento-grifos/v1` recebido via link público ou arquivo.
+ */
+export function parseSharedDocumentPayload(raw) {
+  if (!raw || typeof raw !== 'object' || raw.schema !== SHARED_DOCUMENT_SCHEMA || !raw.document) {
+    throw new Error(`Pacote inválido: esperado esquema "${SHARED_DOCUMENT_SCHEMA}".`)
+  }
+  const doc = raw.document
+  if (!doc.id && !doc.title) {
+    throw new Error('Documento compartilhado sem identificador ou título.')
+  }
+  return {
+    schema: SHARED_DOCUMENT_SCHEMA,
+    sharedAt: String(raw.sharedAt || ''),
+    visibility: VISIBILITY_SET.has(String(raw.visibility || '')) ? String(raw.visibility) : 'public',
+    requiresLogin: Boolean(raw.requiresLogin),
+    sharedBy: {
+      name: String(raw.sharedBy?.name || '').trim(),
+      role: getShareRoleMeta(raw.sharedBy?.role || 'owner').id
+    },
+    projectName: String(raw.projectName || '').trim(),
+    note: String(raw.note || '').trim(),
+    document: {
+      ...doc,
+      id: String(doc.id || `shared-doc-${Date.now()}`),
+      title: String(doc.title || 'Documento compartilhado').trim(),
+      content: String(doc.content || ''),
+      tags: Array.isArray(doc.tags) ? doc.tags : []
+    },
+    quotations: Array.isArray(raw.quotations) ? raw.quotations.filter(Boolean) : [],
+    codes: Array.isArray(raw.codes) ? raw.codes.filter((c) => c?.id) : [],
+    categories: Array.isArray(raw.categories) ? raw.categories.filter((c) => c?.id) : [],
+    relations: Array.isArray(raw.relations) ? raw.relations.filter(Boolean) : []
+  }
+}

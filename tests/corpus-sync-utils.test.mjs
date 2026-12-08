@@ -376,6 +376,12 @@ describe('corpus-sync-utils', () => {
           updatedAt: '2026-12-08T10:00:00.000Z'
         }
       ],
+      sharePolicy: {
+        schema: 'caqdas-compartilhamento/v1',
+        visibility: 'private',
+        members: [{ id: 'm1', email: 'orientadora@unesp.br', role: 'advisor' }],
+        links: []
+      },
       documents: [{ id: 'doc-1', title: 'Artigo.pdf', tags: ['Edu'], quotations: [] }],
       excerpts: { schema: 'caqdas-trechos/v1', documents: [], excerpts: [] },
       grafo: { schema: 'caqdas-grafo/v1', nodes: {}, relations: [], deleted: [] }
@@ -384,6 +390,7 @@ describe('corpus-sync-utils', () => {
     assert.equal(snapshot.projeto.categories.length, 2)
     assert.equal(snapshot.projeto.memos.length, 2)
     assert.equal(snapshot.projeto.hypotheses.length, 1)
+    assert.equal(snapshot.projeto.sharePolicy.members.length, 1)
 
     const applied = applyRemoteProjectSnapshot({
       remoteProjeto: snapshot.projeto,
@@ -395,6 +402,7 @@ describe('corpus-sync-utils', () => {
         importRemoteCategories: () => ({ added: 1 }),
         importRemoteMemos: () => ({ added: 1 }),
         importRemoteHypotheses: () => ({ added: 1, updated: 0, removed: 0 }),
+        importRemoteSharePolicy: () => ({ changed: true }),
         importRemoteDocuments: () => ({ added: 0, updated: 2 }),
         importExcerpts: () => ({ added: 0, updated: 0, removed: 0, skipped: 0, codesAdded: 1 }),
         importExcerptGraph: () => ({ added: 0, updated: 0, removed: 0 })
@@ -405,6 +413,7 @@ describe('corpus-sync-utils', () => {
     assert.equal(applied.categoriesAdded, 1)
     assert.equal(applied.memosAdded, 1)
     assert.equal(applied.hypothesesAdded, 1)
+    assert.equal(applied.sharePolicyUpdated, true)
     assert.equal(applied.codesAdded, 1)
   })
 })

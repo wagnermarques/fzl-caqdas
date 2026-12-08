@@ -13,6 +13,13 @@ import {
   normalizeDeletedHypothesisMarks,
   mergeRemoteHypotheses
 } from './hypotheses-utils.js'
+import {
+  normalizeSharePolicy,
+  normalizeShareMember,
+  normalizeShareLink,
+  mergeRemoteSharePolicy,
+  buildSharedDocumentPayload
+} from './share-utils.js'
 import { DEFAULT_NOTEBOOK_NAME, sanitizeNotebookName } from './notebook-utils.js'
 import {
   DEFAULT_PROJECT_ID,
@@ -432,6 +439,7 @@ class ResearchStorageService {
         }
         this._ensureProjectsModel(parsed)
         this._ensureHypothesesModel(parsed)
+        this._ensureSharePolicyModel(parsed)
         return parsed
       } catch (e) {
         console.error('Error parsing stored research data:', e)
@@ -440,8 +448,14 @@ class ResearchStorageService {
     const fresh = JSON.parse(JSON.stringify(INITIAL_RESEARCH_DATA))
     this._ensureProjectsModel(fresh)
     this._ensureHypothesesModel(fresh)
+    this._ensureSharePolicyModel(fresh)
     this._saveData(fresh, { localMutation: false })
     return fresh
+  }
+
+  _ensureSharePolicyModel(data) {
+    if (!data || typeof data !== 'object') return
+    data.sharePolicy = normalizeSharePolicy(data.sharePolicy)
   }
 
   _ensureHypothesesModel(data) {
@@ -829,6 +843,148 @@ class ResearchStorageService {
   getDeletedHypotheses() {
     this._ensureHypothesesModel(this._data)
     return this._data.deletedHypotheses
+  }
+
+  getSharePolicy() {
+    this._ensureSharePolicyModel(this._data)
+    return this._data.sharePolicy
+  }
+
+  updateSharePolicyMeta({ visibility, ownerEmail, ownerName } = {}) {
+    const policy = this.getSharePolicy()
+    const next = normalizeSharePolicy({
+      ...policy,
+      ...(visibility !== undefined ? { visibility } : {}),
+      ...(ownerEmail !== undefined ? { ownerEmail } : {}),
+      ...(ownerName !== undefined ? { ownerName } : {}),
+      updatedAt: new Date().toISOString()
+    })
+    this._data.sharePolicy = next
+    this._saveData(this._data)
+    return next
+  }
+
+  upsertShareMember(member = {}) {
+    const policy = this.getSharePolicy()
+    const now = new Date().toISOString()
+    const email = String(member.email || '').trim().toLowerCase()
+    const githubLogin = String(member.githubLogin || '').trim().replace(/^@+/, '').toLowerCase()
+    const idx = policy.members.findIndex(
+      (m) =>
+        (member.id && m.id === member.id) ||
+        (email && m.email === email) ||
+        (githubLogin && m.githubLogin === githubLogin)
+    )
+    const entry = normalizeShareMember(
+      {
+        ...(idx >= 0 ? policy.members[idx] : {}),
+        ...member,
+        id: idx >= 0 ? policy.members[idx].id : member.id || newRandomId('member'),
+        invitedAt: idx >= 0 ? policy.members[idx].invitedAt : member.invitedAt || now,
+        updatedAt: now
+      },
+      idx >= 0 ? idx : policy.members.length
+    )
+    const members = idx >= 0
+      ? policy.members.map((m, i) => (i === idx ? entry : m))
+      : [...policy.members, entry]
+    this._data.sharePolicy = { ...policy, members, updatedAt: now }
+    this._saveData(this._data)
+    return entry
+  }
+
+  updateShareMemberRole(memberId, role) {
+    const policy = this.getSharePolicy()
+    const target = policy.members.find((m) => m.id === memberId)
+    if (!target) return null
+    return this.upsertShareMember({ ...target, role })
+  }
+
+  revokeShareMember(memberId) {
+    if (!memberId) return false
+    const policy = this.getSharePolicy()
+    const before = policy.members.length
+    const members = policy.members.filter((m) => m.id !== memberId)
+    if (members.length === before) return false
+    const now = new Date().toISOString()
+    this._data.sharePolicy = normalizeSharePolicy({
+      ...policy,
+      members,
+      revokedMembers: [...policy.revokedMembers, { id: memberId, revokedAt: now }],
+      updatedAt: now
+    })
+    this._saveData(this._data)
+    return true
+  }
+
+  upsertShareLink(link = {}) {
+    const policy = this.getSharePolicy()
+    const now = new Date().toISOString()
+    const idx = link.id ? policy.links.findIndex((l) => l.id === link.id) : -1
+    const entry = normalizeShareLink(
+      {
+        ...(idx >= 0 ? policy.links[idx] : {}),
+        ...link,
+        id: idx >= 0 ? policy.links[idx].id : link.id || newRandomId('slink'),
+        createdAt: idx >= 0 ? policy.links[idx].createdAt : link.createdAt || now,
+        updatedAt: now
+      },
+      idx >= 0 ? idx : policy.links.length
+    )
+    const links = idx >= 0
+      ? policy.links.map((l, i) => (i === idx ? entry : l))
+      : [...policy.links, entry]
+    this._data.sharePolicy = { ...policy, links, updatedAt: now }
+    this._saveData(this._data)
+    return entry
+  }
+
+  revokeShareLink(linkId) {
+    if (!linkId) return false
+    const policy = this.getSharePolicy()
+    const before = policy.links.length
+    const links = policy.links.filter((l) => l.id !== linkId)
+    if (links.length === before) return false
+    const now = new Date().toISOString()
+    this._data.sharePolicy = normalizeSharePolicy({
+      ...policy,
+      links,
+      revokedLinks: [...policy.revokedLinks, { id: linkId, revokedAt: now }],
+      updatedAt: now
+    })
+    this._saveData(this._data)
+    return true
+  }
+
+  importRemoteSharePolicy(remotePolicy) {
+    if (!remotePolicy || typeof remotePolicy !== 'object') {
+      return { changed: false, membersAdded: 0, linksAdded: 0 }
+    }
+    const res = mergeRemoteSharePolicy(this.getSharePolicy(), remotePolicy)
+    if (res.changed) {
+      this._data.sharePolicy = res.policy
+      this._saveData(this._data, { localMutation: false })
+    }
+    return res
+  }
+
+  exportSharedDocument(docId, { sharedBy = null, visibility = 'public', note = '' } = {}) {
+    const doc = this.getAllDocuments().find((d) => d.id === docId)
+    if (!doc) return null
+    const normalizedDoc = {
+      ...doc,
+      quotations: this.getDocumentExcerpts(docId)
+    }
+    return buildSharedDocumentPayload({
+      doc: normalizedDoc,
+      codes: this.getCodes(),
+      categories: this.getCategories(),
+      graph: this.getExcerptGraph(),
+      sharedBy,
+      visibility,
+      note,
+      projectName: this.getProject()?.name || ''
+    })
   }
 
   addDocument(doc) {

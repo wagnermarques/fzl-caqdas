@@ -1,0 +1,118 @@
+#+TITLE: Plano de Compartilhamento, Papéis & Colaboração — FZL CAQDAS & FZL Fund UI
+#+AUTHOR: Wagner Marques & Antigravity Pair Programming
+#+DATE: [2026-12-08]
+#+DESCRIPTION: Arquitetura e plano em ondas para compartilhamento de documentos com grifos e projetos inteiros, com administração de usuários/papéis (incluindo Prof(a). Orientador(a)) via Web Components reutilizáveis no fzl-fund-ui e sincronização JSON via GitHub/Drive.
+#+STARTUP: overview indent
+#+TODO: TODO(t) IN_PROGRESS(p) BLOCKED(b) | DONE(d) CANCELLED(c)
+
+* 🧭 Visão Arquitetural & Decisões de Design
+
+Este documento delineia a evolução do *fzl-caqdas* e da biblioteca *fzl-fund-ui* (~@fzl/webcomponents-lit~) para suportar dois cenários unificados sob o mesmo modelo de compartilhamento e papéis:
+
+1. **Compartilhamento de Documento + Grifos (~targetType: 'document'~)**: compartilhar um único documento com todos os seus grifos (marcações, cores, títulos, notas, âncoras de texto/PDF) e os códigos/categorias referenciados. Quando compartilhado **publicamente** (ou por link somente leitura), qualquer pessoa visualiza o documento e seus grifos **diretamente dentro do app, sem necessidade de login**.
+2. **Compartilhamento de Projeto Inteiro & Colaboração (~targetType: 'project'~)**: convidar pessoas para trabalhar no mesmo projeto de pesquisa com papéis definidos — especialmente **Pesquisador(a) Titular**, **Prof(a). Orientador(a)** (/mentor/), **Co-pesquisador(a)** e **Somente leitura**.
+
+** Decisões-chave acordadas
+- **Experiência 100% dentro do aplicativo**: não geramos artefatos externos desconectados como fluxo principal; quem recebe um convite ou link abre o próprio *FZL CAQDAS* (~#/compartilhado/...~ ou modo colaborativo) com os leitores, grifos, codebook, hipóteses e grafo do app.
+- **Colaboradores com papel de edição operam SEM isolamento de usuário**: quando um usuário convidado possui permissão de edição/orientação (~co_researcher~ ou ~advisor~), ele conecta-se ao **mesmo repositório privado JSON do projeto**; qualquer edição feita pelo convidado é sincronizada via *push/pull* atômico e reflete automaticamente para o pesquisador titular (com atribuição ~createdBy~/~updatedBy~ e resolução de conflitos por ~updatedAt~).
+- **Visitantes somente-leitura / links públicos operam COM isolamento e SEM login**: abrir um documento com grifos ou um projeto público carrega os dados em uma sessão de leitura efêmera no app, **sem exigir login** e **sem sobrescrever** o espaço local do visitante (oferecendo botão opcional *"Importar cópia para meu corpus"* caso o visitante também use o CAQDAS).
+- **Separação rigorosa ~fzl-fund-ui~ × ~fzl-caqdas~**:
+  - ~fzl-fund-ui~ (~@fzl/webcomponents-lit~) fornece o controlador headless (~FzlShareController~), a interface abstrata de persistência (~FzlSharePersistenceAdapter~) e os Web Components reutilizáveis (~<fzl-share-dialog>~, ~<fzl-members-roles-manager>~, ~<fzl-shared-context-banner>~), sem acoplamento a GitHub ou Bardin.
+  - ~fzl-caqdas~ implementa o adaptador concreto persistindo a política de acesso e convites no repositório privado do projeto (~compartilhamento.json~ / ~projeto.json~ via push/pull) e, para links públicos sem login, em arquivo público somente-leitura (Google Drive ~drive.file~ com permissão ~anyone:reader~ ou GitHub público/Gist).
+
+** Matriz de Papéis e Permissões (RBAC)
+| Papel (~id~)    | Rótulo em Português       | Escopo de Visão | Permissões no App | Isolamento |
+|-----------------+---------------------------+-----------------+-------------------+------------|
+| ~owner~         | Pesquisador(a) Titular    | Projeto inteiro | Leitura e escrita total + gerir membros, papéis e links | Compartilhado (sync bidirecional) |
+| ~advisor~       | Prof(a). Orientador(a)    | Projeto inteiro | Leitura total + criar/editar notas de orientação, memos, comentários em grifos/hipóteses e sugerir códigos (protege corpus primário de exclusão acidental) | Compartilhado (sync bidirecional) |
+| ~co_researcher~ | Co-pesquisador(a)         | Projeto inteiro | Leitura total + criar/editar grifos (com ~createdBy~), códigos, hipóteses, memos e grafo | Compartilhado (sync bidirecional) |
+| ~viewer~        | Somente leitura / Público | Projeto ou Doc  | Exploração interativa no app (ler texto, clicar grifos, filtrar códigos, ver grafo e hipóteses); sem mutações | Isolado (sem login em links públicos) |
+
+** Modos de Visibilidade
+- ~private~: acessível apenas aos membros explicitamente convidados na lista de papéis.
+- ~link_readonly~: qualquer pessoa com o link secreto pode visualizar no app em modo somente-leitura (sem login).
+- ~public~: totalmente público para visualização interativa no app (sem login), recomendado apenas após revisão ética CEP/LGPD.
+
+* 📊 Dashboard de Progresso
+
+#+BEGIN_EXAMPLE
+Progresso Geral (Share & Papéis): [ 21% ] (5/24 tarefas)
+[████░░░░░░░░░░░░░░░░]
+Onda 1: Domínio de Compartilhamento, RBAC & Sync JSON       [████████████████████] 100% DONE [5/5]
+Onda 2: Web Components Reutilizáveis no fzl-fund-ui         [░░░░░░░░░░░░░░░░░░░░]   0% TODO [0/5]
+Onda 3: Compartilhar Documento + Grifos (Público sem Login) [░░░░░░░░░░░░░░░░░░░░]   0% TODO [0/5]
+Onda 4: Projeto Compartilhado, Papéis & Sync Bidirecional   [░░░░░░░░░░░░░░░░░░░░]   0% TODO [0/5]
+Onda 5: Fluxo Prof(a). Orientador(a) & Ética (CEP/LGPD)     [░░░░░░░░░░░░░░░░░░░░]   0% TODO [0/4]
+#+END_EXAMPLE
+
+* 🚀 Detalhamento das Ondas e Tarefas
+
+** ONDA 1: Domínio de Compartilhamento, RBAC & Sync JSON [5/5]
+:PROPERTIES:
+:CATEGORY: share-wave-1
+:STATUS: DONE
+:END:
+Construir o núcleo puro e testável de papéis, permissões, políticas de acesso, empacotamento de documento+grifos e sincronização JSON no repositório privado do projeto.
+
+- [X] DONE Tarefa 1.1: Criar ~src/services/share-utils.js~ (JS puro, sem DOM) com catálogo padrão de papéis (~owner~, ~advisor~, ~co_researcher~, ~viewer~), matriz de permissões ~canRolePerform(roleId, permission)~, modos de visibilidade (~private~, ~link_readonly~, ~public~), normalizadores e mesclagem ~mergeRemoteSharePolicy()~ com tombstones de revogação.
+- [X] DONE Tarefa 1.2: Implementar no mesmo módulo ~buildSharedDocumentPayload()~ e ~parseSharedDocumentPayload()~ (~caqdas-documento-grifos/v1~), empacotando um documento, seus grifos (~quotations~), apenas os códigos/categorias referenciados e as relações internas do grafo.
+- [X] DONE Tarefa 1.3: Integrar ~sharePolicy~ (membros, papéis, links e revogações) em ~src/services/sample-data.js~ e ~src/services/storage-service.js~ com CRUD local (~getSharePolicy~, ~upsertShareMember~, ~updateShareMemberRole~, ~revokeShareMember~, ~upsertShareLink~, ~revokeShareLink~, ~importRemoteSharePolicy~).
+- [X] DONE Tarefa 1.4: Incluir ~sharePolicy~ no snapshot de ~projeto.json~ em ~src/services/corpus-sync-utils.js~, ~src/services/github-sync-service.js~, ~src/services/background-sync-service.js~ e ~src/components/caqdas-github-sync-panel.js~ para sincronizar papéis e links via push/pull atômico.
+- [X] DONE Tarefa 1.5: Criar bateria de testes unitários em ~tests/share-utils.test.mjs~ e estender ~tests/corpus-sync-utils.test.mjs~ validando RBAC, revogações, mesclagem multi-dispositivo e empacotamento de documento+grifos.
+
+** ONDA 2: Web Components Reutilizáveis no ~fzl-fund-ui~ [0/5]
+:PROPERTIES:
+:CATEGORY: share-wave-2
+:STATUS: TODO
+:END:
+Desenvolver componentes especializados e desacoplados de persistência em ~fzl-fund-ui/webcomponents-lit~ para administração de usuários, papéis e compartilhamento, reaproveitáveis em qualquer app do ecossistema FZL.
+
+- [ ] TODO Tarefa 2.1: Definir tipos e contrato abstrato ~FzlSharePersistenceAdapter~ + controlador reativo headless ~FzlShareController~ em ~fzl-fund-ui/webcomponents-lit/src/controllers/share.controller.ts~ (exportado em ~@fzl/webcomponents-lit/controllers~).
+- [ ] TODO Tarefa 2.2: Criar componente ~<fzl-members-roles-manager>~ em ~fzl-fund-ui~ para listar colaboradores, convidar por e-mail/identificador, alterar papel dinamicamente (a partir de lista de papéis injetada pelo app host) e revogar acesso.
+- [ ] TODO Tarefa 2.3: Criar componente ~<fzl-share-dialog>~ em ~fzl-fund-ui~ para selecionar escopo (item atual ou projeto inteiro), visibilidade (~private~ / ~link_readonly~ / ~public~), gerar/copiar/revogar link compartilhável e exibir alertas configuráveis de privacidade.
+- [ ] TODO Tarefa 2.4: Criar componente ~<fzl-shared-context-banner>~ em ~fzl-fund-ui~ para indicar ao usuário quando está visualizando um recurso compartilhado (proprietário, papel ativo, modo somente-leitura ou colaborativo, botão para retornar ao espaço pessoal).
+- [ ] TODO Tarefa 2.5: Exportar os novos componentes em ~fzl-fund-ui/webcomponents-lit/package.json~ e ~src/index.ts~, gerar build/tipos (~npm run build:ui~) e adicionar documentação + testes no ~fzl-fund-ui~.
+
+** ONDA 3: Compartilhar Documento + Grifos (Acesso Público sem Login no App) [0/5]
+:PROPERTIES:
+:CATEGORY: share-wave-3
+:STATUS: TODO
+:END:
+Permitir que o pesquisador compartilhe um documento específico com todos os seus grifos e que qualquer pessoa visualize o documento grifado dentro do próprio *FZL CAQDAS*, sem login.
+
+- [ ] TODO Tarefa 3.1: Implementar adaptador ~src/services/share-service.js~ ligando ~FzlSharePersistenceAdapter~ ao ~researchStorage~ + publicação de pacote público ~caqdas-documento-grifos/v1~ via Google Drive (~drive.file~ + permissão ~anyone:reader~ em ~/APP-CAQDAS-HOME-DIR/compartilhados/~) e/ou GitHub público/Gist.
+- [ ] TODO Tarefa 3.2: Adicionar botão contextual *"Compartilhar Documento & Grifos"* em ~src/views/caqdas-coding-view.js~ e ~src/views/caqdas-sources-view.js~ abrindo ~<fzl-share-dialog>~ para gerar link direto (~#/compartilhado/doc?source=...&id=...~).
+- [ ] TODO Tarefa 3.3: Criar rota pública ~#/compartilhado/doc~ (~src/views/caqdas-shared-doc-view.js~) que carrega o pacote sem exigir autenticação, exibe ~<fzl-shared-context-banner>~ e renderiza o documento com todos os grifos coloridos, códigos, notas e navegação interativa em modo isolado somente-leitura.
+- [ ] TODO Tarefa 3.4: Suportar PDFs compartilhados: oferecer opção de compartilhar também o PDF original (via permissão de leitura no Drive) para renderizar caixas visuais (~rects~), com fallback gracioso para texto extraído + paginação quando o binário não estiver público.
+- [ ] TODO Tarefa 3.5: Adicionar botão opcional *"Importar cópia para meu corpus"* na tela compartilhada (respeitando ~includeDocumentInActiveProject~ para aparecer no projeto ativo do visitante, caso esteja autenticado).
+
+** ONDA 4: Projeto Compartilhado, Papéis & Sincronização Bidirecional [0/5]
+:PROPERTIES:
+:CATEGORY: share-wave-4
+:STATUS: TODO
+:END:
+Habilitar convites para o projeto inteiro, aplicação de papéis nas telas do app e edição colaborativa sem isolamento (alterações do convidado sincronizam de volta para o pesquisador original).
+
+- [ ] TODO Tarefa 4.1: Criar tela/aba de administração de equipe e compartilhamento do projeto (~#/projetos~ ou rota ~#/compartilhamento~) integrando ~<fzl-members-roles-manager>~ e ~<fzl-share-dialog>~ no ~fzl-caqdas~.
+- [ ] TODO Tarefa 4.2: Implementar rota de aceite de convite (~#/convite?repo=...&branch=...&project=...&invite=...~): para papéis com edição (~advisor~, ~co_researcher~), conecta diretamente ao repositório GitHub compartilhado do projeto (sem isolamento) e inicia auto-sync bidirecional; para ~viewer~/público, abre o projeto inteiro em modo leitura isolado.
+- [ ] TODO Tarefa 4.3: Adicionar serviço de sessão/papel ativo (~activeRole~, ~can('edit_excerpts')~, ~can('add_mentor_notes')~, ~can('manage_members')~, ~can('delete_corpus')~) aplicando guardas reativos nas views (~coding~, ~hypotheses~, ~codebook~, ~graph~, ~memos~, ~sources~).
+- [ ] TODO Tarefa 4.4: Registrar atribuição ~createdBy~ / ~updatedBy~ em grifos, hipóteses e memos para que titular, co-pesquisador e orientador(a) identifiquem autoria e filtrem contribuições por pesquisador (apoio à fidelidade intercodificador de Bardin, 2011, p. 150).
+- [ ] TODO Tarefa 4.5: Testar ciclo completo de edição colaborativa (Usuário B edita grifo/hipótese/memo → push atômico → Usuário A recebe no pull automático sem conflitos).
+
+** ONDA 5: Fluxo Especializado de *Prof(a). Orientador(a)* & Ética (CEP/LGPD) [0/4]
+:PROPERTIES:
+:CATEGORY: share-wave-5
+:STATUS: TODO
+:END:
+Refinar a experiência de orientação acadêmica e garantir salvaguardas éticas antes de qualquer exposição pública.
+
+- [ ] TODO Tarefa 5.1: Adicionar notas/pareceres de orientação vinculáveis a grifos, códigos e hipóteses (com selo visual *Orientação* e status *Pendente / Atendido*), sincronizados bidirecionalmente no repositório do projeto.
+- [ ] TODO Tarefa 5.2: Implementar checklist ético CEP/LGPD obrigatório antes de ativar visibilidade ~link_readonly~ ou ~public~ (confirmação de anonimização de participantes e opção *"Ocultar notas/memos privados"*).
+- [ ] TODO Tarefa 5.3: Assistente de compartilhamento da pasta do Google Drive (~/APP-CAQDAS-HOME-DIR~) com o e-mail da orientadora para acesso contínuo aos PDFs e documentos brutos vinculados.
+- [ ] TODO Tarefa 5.4: Documentar o fluxo completo em ~src/views/caqdas-app-docs-view.js~ e atualizar testes de integração/build.
+
+* 📅 Registro de Entregas e Marcos
+
+| Data | Onda / Tarefas | Referência Git / Deploy | Resumo |
+|------+----------------+-------------------------+--------|
+| 2026-12-08 | Planejamento + Onda 1 (1.1–1.5) | ~share-features.org~ · Tests ~59/59~ | Criado plano em 5 ondas (~share-features.org~) e entregue toda a Onda 1: ~share-utils.js~ (RBAC com ~owner~/~advisor~/~co_researcher~/~viewer~, ~mergeRemoteSharePolicy~, ~buildSharedDocumentPayload~), persistência em ~storage-service.js~, sync em ~projeto.json~ via GitHub e testes em ~tests/share-utils.test.mjs~. |

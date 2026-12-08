@@ -29,7 +29,8 @@ export const INITIAL_RESEARCH_DATA = {
   documents: [],
   memos: [],
   hypotheses: [],
-  deletedHypotheses: []
+  deletedHypotheses: [],
+  sharePolicy: null
 }
 
 /**

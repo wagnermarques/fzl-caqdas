@@ -195,6 +195,7 @@ export function buildProjectSnapshotFiles({
   memos = null,
   hypotheses = null,
   deletedHypotheses = null,
+  sharePolicy = null,
   documents = [],
   excerpts = {},
   grafo = {},
@@ -245,6 +246,7 @@ export function buildProjectSnapshotFiles({
       ...(Array.isArray(memos) ? { memos } : {}),
       ...(Array.isArray(hypotheses) ? { hypotheses } : {}),
       ...(Array.isArray(deletedHypotheses) && deletedHypotheses.length > 0 ? { deletedHypotheses } : {}),
+      ...(sharePolicy && typeof sharePolicy === 'object' ? { sharePolicy } : {}),
       files: { documentos: 'documentos.json', trechos: 'trechos.json', grafo: 'grafo.json' }
     },
     documentos: { schema: DOCUMENTS_SCHEMA, savedAt: now, documents: serializedDocs },
@@ -306,6 +308,11 @@ export function applyRemoteProjectSnapshot({
     ) || { added: 0, updated: 0, removed: 0 }
   }
 
+  let sharePolicyUpdated = false
+  if (remoteProjeto?.sharePolicy && typeof storage.importRemoteSharePolicy === 'function') {
+    sharePolicyUpdated = Boolean(storage.importRemoteSharePolicy(remoteProjeto.sharePolicy)?.changed)
+  }
+
   const docsList = [
     ...(Array.isArray(remoteDocs?.documents) ? remoteDocs.documents : []),
     ...(Array.isArray(remoteTrechos?.documents) ? remoteTrechos.documents : [])
@@ -332,6 +339,7 @@ export function applyRemoteProjectSnapshot({
     hypothesesAdded: hypothesesRes.added || 0,
     hypothesesUpdated: hypothesesRes.updated || 0,
     hypothesesRemoved: hypothesesRes.removed || 0,
+    sharePolicyUpdated,
     ...trechosRes,
     graphAdded: graphRes.added,
     graphUpdated: graphRes.updated,
