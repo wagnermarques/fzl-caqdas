@@ -36,10 +36,10 @@ Este documento delineia a evolução do *fzl-caqdas* e da biblioteca *fzl-fund-u
 * 📊 Dashboard de Progresso
 
 #+BEGIN_EXAMPLE
-Progresso Geral (Share & Papéis): [ 21% ] (5/24 tarefas)
-[████░░░░░░░░░░░░░░░░]
+Progresso Geral (Share & Papéis): [ 42% ] (10/24 tarefas)
+[████████░░░░░░░░░░░░]
 Onda 1: Domínio de Compartilhamento, RBAC & Sync JSON       [████████████████████] 100% DONE [5/5]
-Onda 2: Web Components Reutilizáveis no fzl-fund-ui         [░░░░░░░░░░░░░░░░░░░░]   0% TODO [0/5]
+Onda 2: Web Components Reutilizáveis no fzl-fund-ui         [████████████████████] 100% DONE [5/5]
 Onda 3: Compartilhar Documento + Grifos (Público sem Login) [░░░░░░░░░░░░░░░░░░░░]   0% TODO [0/5]
 Onda 4: Projeto Compartilhado, Papéis & Sync Bidirecional   [░░░░░░░░░░░░░░░░░░░░]   0% TODO [0/5]
 Onda 5: Fluxo Prof(a). Orientador(a) & Ética (CEP/LGPD)     [░░░░░░░░░░░░░░░░░░░░]   0% TODO [0/4]
@@ -60,18 +60,18 @@ Construir o núcleo puro e testável de papéis, permissões, políticas de aces
 - [X] DONE Tarefa 1.4: Incluir ~sharePolicy~ no snapshot de ~projeto.json~ em ~src/services/corpus-sync-utils.js~, ~src/services/github-sync-service.js~, ~src/services/background-sync-service.js~ e ~src/components/caqdas-github-sync-panel.js~ para sincronizar papéis e links via push/pull atômico.
 - [X] DONE Tarefa 1.5: Criar bateria de testes unitários em ~tests/share-utils.test.mjs~ e estender ~tests/corpus-sync-utils.test.mjs~ validando RBAC, revogações, mesclagem multi-dispositivo e empacotamento de documento+grifos.
 
-** ONDA 2: Web Components Reutilizáveis no ~fzl-fund-ui~ [0/5]
+** ONDA 2: Web Components Reutilizáveis no ~fzl-fund-ui~ [5/5]
 :PROPERTIES:
 :CATEGORY: share-wave-2
-:STATUS: TODO
+:STATUS: DONE
 :END:
 Desenvolver componentes especializados e desacoplados de persistência em ~fzl-fund-ui/webcomponents-lit~ para administração de usuários, papéis e compartilhamento, reaproveitáveis em qualquer app do ecossistema FZL.
 
-- [ ] TODO Tarefa 2.1: Definir tipos e contrato abstrato ~FzlSharePersistenceAdapter~ + controlador reativo headless ~FzlShareController~ em ~fzl-fund-ui/webcomponents-lit/src/controllers/share.controller.ts~ (exportado em ~@fzl/webcomponents-lit/controllers~).
-- [ ] TODO Tarefa 2.2: Criar componente ~<fzl-members-roles-manager>~ em ~fzl-fund-ui~ para listar colaboradores, convidar por e-mail/identificador, alterar papel dinamicamente (a partir de lista de papéis injetada pelo app host) e revogar acesso.
-- [ ] TODO Tarefa 2.3: Criar componente ~<fzl-share-dialog>~ em ~fzl-fund-ui~ para selecionar escopo (item atual ou projeto inteiro), visibilidade (~private~ / ~link_readonly~ / ~public~), gerar/copiar/revogar link compartilhável e exibir alertas configuráveis de privacidade.
-- [ ] TODO Tarefa 2.4: Criar componente ~<fzl-shared-context-banner>~ em ~fzl-fund-ui~ para indicar ao usuário quando está visualizando um recurso compartilhado (proprietário, papel ativo, modo somente-leitura ou colaborativo, botão para retornar ao espaço pessoal).
-- [ ] TODO Tarefa 2.5: Exportar os novos componentes em ~fzl-fund-ui/webcomponents-lit/package.json~ e ~src/index.ts~, gerar build/tipos (~npm run build:ui~) e adicionar documentação + testes no ~fzl-fund-ui~.
+- [X] DONE Tarefa 2.1: Definir tipos e contrato abstrato ~FzlSharePersistenceAdapter~ + controlador reativo headless ~FzlShareController~ em ~fzl-fund-ui/webcomponents-lit/src/controllers/share.controller.ts~ (exportado em ~@fzl/webcomponents-lit/controllers~).
+- [X] DONE Tarefa 2.2: Criar componente ~<fzl-members-roles-manager>~ em ~fzl-fund-ui~ para listar colaboradores, convidar por e-mail/identificador, alterar papel dinamicamente (a partir de lista de papéis injetada pelo app host) e revogar acesso.
+- [X] DONE Tarefa 2.3: Criar componente ~<fzl-share-dialog>~ em ~fzl-fund-ui~ para selecionar escopo (item atual ou projeto inteiro), visibilidade (~private~ / ~link_readonly~ / ~public~), gerar/copiar/revogar link compartilhável e exibir alertas configuráveis de privacidade.
+- [X] DONE Tarefa 2.4: Criar componente ~<fzl-shared-context-banner>~ em ~fzl-fund-ui~ para indicar ao usuário quando está visualizando um recurso compartilhado (proprietário, papel ativo, modo somente-leitura ou colaborativo, botão para retornar ao espaço pessoal).
+- [X] DONE Tarefa 2.5: Exportar os novos componentes em ~fzl-fund-ui/webcomponents-lit/package.json~ e ~src/index.ts~, gerar build/tipos (~npm run build:ui~) e adicionar documentação + testes no ~fzl-fund-ui~.
 
 ** ONDA 3: Compartilhar Documento + Grifos (Acesso Público sem Login no App) [0/5]
 :PROPERTIES:
@@ -115,4 +115,5 @@ Refinar a experiência de orientação acadêmica e garantir salvaguardas ética
 
 | Data | Onda / Tarefas | Referência Git / Deploy | Resumo |
 |------+----------------+-------------------------+--------|
-| 2026-12-08 | Planejamento + Onda 1 (1.1–1.5) | ~share-features.org~ · Tests ~59/59~ | Criado plano em 5 ondas (~share-features.org~) e entregue toda a Onda 1: ~share-utils.js~ (RBAC com ~owner~/~advisor~/~co_researcher~/~viewer~, ~mergeRemoteSharePolicy~, ~buildSharedDocumentPayload~), persistência em ~storage-service.js~, sync em ~projeto.json~ via GitHub e testes em ~tests/share-utils.test.mjs~. |
+| 2026-12-08 | Planejamento + Onda 1 (1.1–1.5) | Commit ~74e2778~ · Tests ~59/59~ · Pages run ~48087445055~ | Criado plano em 5 ondas (~share-features.org~) e entregue toda a Onda 1: ~share-utils.js~ (RBAC com ~owner~/~advisor~/~co_researcher~/~viewer~, ~mergeRemoteSharePolicy~, ~buildSharedDocumentPayload~), persistência em ~storage-service.js~, sync em ~projeto.json~ via GitHub e testes em ~tests/share-utils.test.mjs~. |
+| 2026-12-08 | Onda 2 (2.1–2.5) | ~fzl-fund-ui~ + Tests ~60/60~ | Criados ~FzlShareController~ + ~FzlMemoryShareAdapter~ (~FzlSharePersistenceAdapter~), ~<fzl-members-roles-manager>~, ~<fzl-share-dialog>~ e ~<fzl-shared-context-banner>~ em ~@fzl/webcomponents-lit~, com typecheck ~tsc --noEmit~, build/tipos ~vite-plugin-dts~ e teste unitário em ~tests/share-controller.test.mjs~. |
