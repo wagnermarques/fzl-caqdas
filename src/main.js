@@ -8,6 +8,7 @@ import { clearCachedCloudTokens, CaqdasPersonalCloudDocsController } from './con
 import { purgeLegacyGlobalData, setCloudTokenProvider } from './services/user-data-service.js'
 import { startBackgroundSync } from './services/background-sync-service.js'
 import { clearNotebookSessionToken } from './services/notebook-sync-service.js'
+import './services/role-session-service.js'
 
 // Dados antigos sem escopo de usuário: descartados (decisão do usuário; serão reinseridos).
 purgeLegacyGlobalData()
@@ -43,6 +44,8 @@ import './views/caqdas-theory-view.js'
 import './views/caqdas-app-docs-view.js'
 import './views/caqdas-persistence-config-view.js'
 import './views/caqdas-shared-doc-view.js'
+import './views/caqdas-share-team-view.js'
+import './views/caqdas-invite-accept-view.js'
 import './components/caqdas-cloud-status-drawer-widget.js'
 
 createAppShell({
@@ -167,6 +170,18 @@ createAppShell({
       title: 'Documento Compartilhado & Grifos',
       match: pattern('/compartilhado/doc'),
       render: () => html`<caqdas-shared-doc-view></caqdas-shared-doc-view>`
+    },
+    {
+      name: 'compartilhamento',
+      title: 'Equipe, Papéis & Compartilhamento',
+      match: pattern('/compartilhamento'),
+      render: () => html`<caqdas-share-team-view></caqdas-share-team-view>`
+    },
+    {
+      name: 'convite',
+      title: 'Aceitar Convite de Projeto',
+      match: pattern('/convite'),
+      render: () => html`<caqdas-invite-accept-view></caqdas-invite-accept-view>`
     }
   ],
   drawer: {
@@ -197,6 +212,7 @@ createAppShell({
         items: [
           { label: 'Visão Geral (Dashboard)', href: '#/', icon: 'dashboard' },
           { label: 'Projetos & Filtros de Corpus', href: '#/projetos', icon: 'workspaces' },
+          { label: 'Equipe, Papéis & Compartilhamento', href: '#/compartilhamento', icon: 'group_add' },
           { label: 'Fontes & Documentos', href: '#/fontes', icon: 'folder_open' },
           { label: 'Editar no Google Docs', href: '#/google-docs', icon: 'description' }
         ]

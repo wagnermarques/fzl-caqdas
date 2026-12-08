@@ -22,7 +22,8 @@ import {
   parseSharedDocumentHashParams,
   encodeInlineSharePayload,
   decodeInlineSharePayload,
-  buildImportedDocumentFromSharedPayload
+  buildImportedDocumentFromSharedPayload,
+  buildProjectInviteUrl
 } from './share-utils.js'
 
 const MAX_INLINE_DATA_LENGTH = 18000
@@ -538,13 +539,24 @@ export function createCaqdasShareAdapter({ cloudController = null, getIncludePdf
       }
 
       const project = researchStorage.getProject()
-      const url = `${getAppBaseUrl()}#/convite?project=${encodeURIComponent(input.targetId || project?.id || 'proj-default')}`
+      const ghCfg = getGithubConfig()
+      const identity = resolveCurrentIdentity()
+      const role = input.role || (input.visibility === 'private' ? 'co_researcher' : 'viewer')
+      const url = buildProjectInviteUrl({
+        baseUrl: getAppBaseUrl(),
+        repo: ghCfg.repo || '',
+        branch: ghCfg.branch || '',
+        projectId: input.targetId || project?.id || 'proj-default',
+        inviteId: `inv-${Date.now().toString(36)}`,
+        role,
+        ownerName: identity.name
+      })
       return researchStorage.upsertShareLink({
         targetType: 'project',
         targetId: input.targetId || project?.id || 'proj-default',
         targetTitle: input.targetTitle || project?.name || 'Projeto de Pesquisa',
         visibility: input.visibility || 'private',
-        role: input.role || 'viewer',
+        role,
         provider: 'github',
         url,
         requiresLogin: (input.visibility || 'private') === 'private'

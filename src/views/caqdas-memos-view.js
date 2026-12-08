@@ -4,6 +4,8 @@ import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
 import '@material/web/icon/icon.js'
 import '@material/web/textfield/outlined-text-field.js'
+import '../components/caqdas-collab-role-bar.js'
+import { canPerform, getActiveRole } from '../services/role-session-service.js'
 
 export class CaqdasMemosView extends LitElement {
   static styles = css`
@@ -104,6 +106,10 @@ export class CaqdasMemosView extends LitElement {
   }
 
   _handleSaveMemo() {
+    if (!canPerform('edit_memos')) {
+      alert(`Seu papel ativo (${getActiveRole().label}) não permite adicionar memos.`)
+      return
+    }
     if (!this.newTitle.trim() || !this.newContent.trim()) {
       alert('Informe o título e o conteúdo da reflexão analítica.')
       return
@@ -122,6 +128,7 @@ export class CaqdasMemosView extends LitElement {
 
   render() {
     return html`
+      <caqdas-collab-role-bar></caqdas-collab-role-bar>
       <div class="header-row">
         <div>
           <h1>Memos Analíticos & Diário de Bordo</h1>
@@ -170,7 +177,10 @@ export class CaqdasMemosView extends LitElement {
         ${this.memos.map(memo => html`
           <div class="memo-card">
             <div class="memo-title">${memo.title}</div>
-            <div class="memo-date">Data: ${memo.createdDate || 'Recente'}</div>
+            <div class="memo-date">
+              Data: ${memo.createdDate || 'Recente'}
+              ${memo.createdBy?.name ? html` · Autor(a): <strong>${memo.createdBy.name}</strong>` : ''}
+            </div>
             <div class="memo-content">${memo.content}</div>
           </div>
         `)}

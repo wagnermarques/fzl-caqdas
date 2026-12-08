@@ -36,12 +36,12 @@ Este documento delineia a evolução do *fzl-caqdas* e da biblioteca *fzl-fund-u
 * 📊 Dashboard de Progresso
 
 #+BEGIN_EXAMPLE
-Progresso Geral (Share & Papéis): [ 63% ] (15/24 tarefas)
-[█████████████░░░░░░░]
+Progresso Geral (Share & Papéis): [ 83% ] (20/24 tarefas)
+[█████████████████░░░]
 Onda 1: Domínio de Compartilhamento, RBAC & Sync JSON       [████████████████████] 100% DONE [5/5]
 Onda 2: Web Components Reutilizáveis no fzl-fund-ui         [████████████████████] 100% DONE [5/5]
 Onda 3: Compartilhar Documento + Grifos (Público sem Login) [████████████████████] 100% DONE [5/5]
-Onda 4: Projeto Compartilhado, Papéis & Sync Bidirecional   [░░░░░░░░░░░░░░░░░░░░]   0% TODO [0/5]
+Onda 4: Projeto Compartilhado, Papéis & Sync Bidirecional   [████████████████████] 100% DONE [5/5]
 Onda 5: Fluxo Prof(a). Orientador(a) & Ética (CEP/LGPD)     [░░░░░░░░░░░░░░░░░░░░]   0% TODO [0/4]
 #+END_EXAMPLE
 
@@ -86,18 +86,18 @@ Permitir que o pesquisador compartilhe um documento específico com todos os seu
 - [X] DONE Tarefa 3.4: Suportar PDFs compartilhados: oferecer opção de compartilhar também o PDF original (via permissão de leitura no Drive) para renderizar caixas visuais (~rects~), com fallback gracioso para texto extraído + paginação quando o binário não estiver público.
 - [X] DONE Tarefa 3.5: Adicionar botão opcional *"Importar cópia para meu corpus"* na tela compartilhada (respeitando ~includeDocumentInActiveProject~ para aparecer no projeto ativo do visitante, caso esteja autenticado).
 
-** ONDA 4: Projeto Compartilhado, Papéis & Sincronização Bidirecional [0/5]
+** ONDA 4: Projeto Compartilhado, Papéis & Sincronização Bidirecional [5/5]
 :PROPERTIES:
 :CATEGORY: share-wave-4
-:STATUS: TODO
+:STATUS: DONE
 :END:
 Habilitar convites para o projeto inteiro, aplicação de papéis nas telas do app e edição colaborativa sem isolamento (alterações do convidado sincronizam de volta para o pesquisador original).
 
-- [ ] TODO Tarefa 4.1: Criar tela/aba de administração de equipe e compartilhamento do projeto (~#/projetos~ ou rota ~#/compartilhamento~) integrando ~<fzl-members-roles-manager>~ e ~<fzl-share-dialog>~ no ~fzl-caqdas~.
-- [ ] TODO Tarefa 4.2: Implementar rota de aceite de convite (~#/convite?repo=...&branch=...&project=...&invite=...~): para papéis com edição (~advisor~, ~co_researcher~), conecta diretamente ao repositório GitHub compartilhado do projeto (sem isolamento) e inicia auto-sync bidirecional; para ~viewer~/público, abre o projeto inteiro em modo leitura isolado.
-- [ ] TODO Tarefa 4.3: Adicionar serviço de sessão/papel ativo (~activeRole~, ~can('edit_excerpts')~, ~can('add_mentor_notes')~, ~can('manage_members')~, ~can('delete_corpus')~) aplicando guardas reativos nas views (~coding~, ~hypotheses~, ~codebook~, ~graph~, ~memos~, ~sources~).
-- [ ] TODO Tarefa 4.4: Registrar atribuição ~createdBy~ / ~updatedBy~ em grifos, hipóteses e memos para que titular, co-pesquisador e orientador(a) identifiquem autoria e filtrem contribuições por pesquisador (apoio à fidelidade intercodificador de Bardin, 2011, p. 150).
-- [ ] TODO Tarefa 4.5: Testar ciclo completo de edição colaborativa (Usuário B edita grifo/hipótese/memo → push atômico → Usuário A recebe no pull automático sem conflitos).
+- [X] DONE Tarefa 4.1: Criar tela/aba de administração de equipe e compartilhamento do projeto (~#/projetos~ ou rota ~#/compartilhamento~) integrando ~<fzl-members-roles-manager>~ e ~<fzl-share-dialog>~ no ~fzl-caqdas~.
+- [X] DONE Tarefa 4.2: Implementar rota de aceite de convite (~#/convite?repo=...&branch=...&project=...&invite=...~): para papéis com edição (~advisor~, ~co_researcher~), conecta diretamente ao repositório GitHub compartilhado do projeto (sem isolamento) e inicia auto-sync bidirecional; para ~viewer~/público, abre o projeto inteiro em modo leitura isolado.
+- [X] DONE Tarefa 4.3: Adicionar serviço de sessão/papel ativo (~activeRole~, ~can('edit_excerpts')~, ~can('add_mentor_notes')~, ~can('manage_members')~, ~can('delete_corpus')~) aplicando guardas reativos nas views (~coding~, ~hypotheses~, ~codebook~, ~graph~, ~memos~, ~sources~).
+- [X] DONE Tarefa 4.4: Registrar atribuição ~createdBy~ / ~updatedBy~ em grifos, hipóteses e memos para que titular, co-pesquisador e orientador(a) identifiquem autoria e filtrem contribuições por pesquisador (apoio à fidelidade intercodificador de Bardin, 2011, p. 150).
+- [X] DONE Tarefa 4.5: Testar ciclo completo de edição colaborativa (Usuário B edita grifo/hipótese/memo → push atômico → Usuário A recebe no pull automático sem conflitos).
 
 ** ONDA 5: Fluxo Especializado de *Prof(a). Orientador(a)* & Ética (CEP/LGPD) [0/4]
 :PROPERTIES:
@@ -117,4 +117,5 @@ Refinar a experiência de orientação acadêmica e garantir salvaguardas ética
 |------+----------------+-------------------------+--------|
 | 2026-12-08 | Planejamento + Onda 1 (1.1–1.5) | Commit ~74e2778~ · Tests ~59/59~ · Pages run ~48087445055~ | Criado plano em 5 ondas (~share-features.org~) e entregue toda a Onda 1: ~share-utils.js~ (RBAC com ~owner~/~advisor~/~co_researcher~/~viewer~, ~mergeRemoteSharePolicy~, ~buildSharedDocumentPayload~), persistência em ~storage-service.js~, sync em ~projeto.json~ via GitHub e testes em ~tests/share-utils.test.mjs~. |
 | 2026-12-08 | Onda 2 (2.1–2.5) | ~fzl-fund-ui~ ~86d5ca8~ · ~fzl-caqdas~ ~cc22391~ · Tests ~60/60~ · Pages run ~48125388417~ | Criados ~FzlShareController~ + ~FzlMemoryShareAdapter~ (~FzlSharePersistenceAdapter~), ~<fzl-members-roles-manager>~, ~<fzl-share-dialog>~ e ~<fzl-shared-context-banner>~ em ~@fzl/webcomponents-lit~, com typecheck ~tsc --noEmit~, build/tipos ~vite-plugin-dts~ e teste unitário em ~tests/share-controller.test.mjs~. |
-| 2026-12-08 | Onda 3 (3.1–3.5) | Tests ~62/62~ · Build OK | Entregue compartilhamento público sem login de documento + grifos: ~src/services/share-service.js~ (adaptador ~FzlSharePersistenceAdapter~ + publicação Drive/Gist/link compacto + download ~.caqdas-share.json~), ~<caqdas-share-document-dialog>~ em Codificação e Fontes, rota pública ~#/compartilhado/doc~ (~caqdas-shared-doc-view.js~) com ~<fzl-shared-context-banner>~, suporte a PDFs com fallback em texto paginado e botão *"Importar cópia para meu corpus"*. |
+| 2026-12-08 | Onda 3 (3.1–3.5) | Commit ~99eb50a~ · Tests ~62/62~ · Pages run ~48129173622~ | Entregue compartilhamento público sem login de documento + grifos: ~src/services/share-service.js~ (adaptador ~FzlSharePersistenceAdapter~ + publicação Drive/Gist/link compacto + download ~.caqdas-share.json~), ~<caqdas-share-document-dialog>~ em Codificação e Fontes, rota pública ~#/compartilhado/doc~ (~caqdas-shared-doc-view.js~) com ~<fzl-shared-context-banner>~, suporte a PDFs com fallback em texto paginado e botão *"Importar cópia para meu corpus"*. |
+| 2026-12-08 | Onda 4 (4.1–4.5) | Tests ~64/64~ · Build OK | Entregue projeto compartilhado, papéis e sincronização bidirecional sem isolamento: ~src/services/role-session-service.js~ (~getActiveRole~, ~canPerform~, ~acceptCollaborativeInvite~), rota ~#/compartilhamento~ (~caqdas-share-team-view.js~), rota ~#/convite~ (~caqdas-invite-accept-view.js~), ~<caqdas-collab-role-bar>~ + guardas RBAC em ~coding~, ~sources~, ~hypotheses~, ~codebook~, ~memos~ e ~graph~, carimbo ~createdBy~/~updatedBy~ e testes de ciclo colaborativo bidirecional. |

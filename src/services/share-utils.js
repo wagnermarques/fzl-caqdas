@@ -661,3 +661,61 @@ export function buildImportedDocumentFromSharedPayload(
     quotationsCount: importedQuotations.length
   }
 }
+
+/**
+ * Normaliza o carimbo de autoria (`createdBy` / `updatedBy`) para rastreabilidade
+ * colaborativa e fidelidade intercodificador (Bardin, 2011, p. 150).
+ */
+export function normalizeAuthorAttribution(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const name = String(raw.name || '').trim()
+  const email = String(raw.email || '').trim().toLowerCase()
+  const role = raw.role ? getShareRoleMeta(raw.role).id : ''
+  if (!name && !email) return null
+  return {
+    name: name || email,
+    email,
+    role: role || 'owner'
+  }
+}
+
+/**
+ * Monta a URL de convite de projeto inteiro (`#/convite?repo=...&branch=...&project=...&invite=...`).
+ */
+export function buildProjectInviteUrl({
+  baseUrl = '',
+  repo = '',
+  branch = '',
+  projectId = 'proj-default',
+  inviteId = '',
+  role = 'co_researcher',
+  ownerName = ''
+} = {}) {
+  const params = new URLSearchParams()
+  if (repo) params.set('repo', String(repo).trim())
+  if (branch) params.set('branch', String(branch).trim())
+  if (projectId) params.set('project', String(projectId).trim())
+  if (inviteId) params.set('invite', String(inviteId).trim())
+  if (role) params.set('role', getShareRoleMeta(role).id)
+  if (ownerName) params.set('owner', String(ownerName).trim())
+  const cleanBase = String(baseUrl || '').split('#')[0]
+  return `${cleanBase}#/convite?${params.toString()}`
+}
+
+/**
+ * Extrai parâmetros de uma URL de convite `#/convite?...`.
+ */
+export function parseProjectInviteHashParams(hashOrSearch = '') {
+  const raw = String(hashOrSearch || '')
+  const qIndex = raw.indexOf('?')
+  const query = qIndex >= 0 ? raw.slice(qIndex + 1) : raw.replace(/^[#?]+/, '')
+  const params = new URLSearchParams(query)
+  return {
+    repo: (params.get('repo') || '').trim(),
+    branch: (params.get('branch') || '').trim(),
+    projectId: (params.get('project') || 'proj-default').trim(),
+    inviteId: (params.get('invite') || '').trim(),
+    role: params.get('role') ? getShareRoleMeta(params.get('role')).id : 'co_researcher',
+    ownerName: (params.get('owner') || '').trim()
+  }
+}

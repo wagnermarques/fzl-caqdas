@@ -11,6 +11,8 @@ import {
 } from '../services/hypotheses-utils.js'
 import '../components/caqdas-hypothesis-item.js'
 import { sanitizeHypothesisHtml } from '../components/caqdas-hypothesis-item.js'
+import '../components/caqdas-collab-role-bar.js'
+import { canPerform, getActiveRole } from '../services/role-session-service.js'
 
 export class CaqdasHypothesesView extends LitElement {
   static styles = css`
@@ -393,6 +395,10 @@ export class CaqdasHypothesesView extends LitElement {
   _handleCreateSubmit(e) {
     e?.preventDefault?.()
     const cleanTitle = this.newTitle.trim()
+    if (!canPerform('edit_hypotheses')) {
+      this.createError = `Seu papel ativo (${getActiveRole().label}) não permite criar ou editar hipóteses.`
+      return
+    }
     if (!cleanTitle) {
       this.createError = 'Informe o título da hipótese.'
       return
@@ -428,6 +434,10 @@ export class CaqdasHypothesesView extends LitElement {
   }
 
   _handleSaveItem(e) {
+    if (!canPerform('edit_hypotheses')) {
+      this.feedbackMessage = `Seu papel ativo (${getActiveRole().label}) é somente leitura para hipóteses.`
+      return
+    }
     const detail = e.detail || {}
     if (!detail.id) return
     const updates = {}
@@ -445,6 +455,10 @@ export class CaqdasHypothesesView extends LitElement {
   }
 
   _handleDeleteItem(e) {
+    if (!canPerform('edit_hypotheses')) {
+      this.feedbackMessage = `Seu papel ativo (${getActiveRole().label}) não permite excluir hipóteses.`
+      return
+    }
     const { id, title } = e.detail || {}
     if (!id) return
     if (!window.confirm(`Deseja excluir a hipótese "${title || id}"?`)) return
@@ -484,6 +498,7 @@ export class CaqdasHypothesesView extends LitElement {
     })
 
     return html`
+      <caqdas-collab-role-bar></caqdas-collab-role-bar>
       <div class="header-card">
         <div style="flex: 1; min-width: 280px;">
           <h1>

@@ -15,8 +15,12 @@ import {
   parseSharedDocumentHashParams,
   encodeInlineSharePayload,
   decodeInlineSharePayload,
-  buildImportedDocumentFromSharedPayload
+  buildImportedDocumentFromSharedPayload,
+  normalizeAuthorAttribution,
+  buildProjectInviteUrl,
+  parseProjectInviteHashParams
 } from '../src/services/share-utils.js'
+import { mergeRemoteHypotheses } from '../src/services/hypotheses-utils.js'
 
 test('RBAC: papéis padrão distinguem Titular, Prof(a). Orientador(a), Co-pesquisador e Somente leitura', () => {
   assert.equal(DEFAULT_SHARE_ROLES.length, 4)
@@ -251,4 +255,97 @@ test('buildImportedDocumentFromSharedPayload reutiliza códigos existentes por n
   assert.equal(imported.doc.quotations.length, 2)
   assert.equal(imported.doc.quotations[0].codeId, 'local-code-1')
   assert.equal(imported.doc.quotations[1].codeId, imported.codesToCreate[0].id)
+})
+
+test('Convite de projeto inteiro (#/convite) e atribuição de autoria (createdBy/updatedBy)', () => {
+  const url = buildProjectInviteUrl({
+    baseUrl: 'https://wagnermarques.github.io/fzl-caqdas/',
+    repo: 'wagnermarques/estudo-evasao',
+    branch: 'main',
+    projectId: 'proj-default',
+    inviteId: 'inv-123',
+    role: 'advisor',
+    ownerName: 'Wagner'
+  })
+  assert.ok(url.startsWith('https://wagnermarques.github.io/fzl-caqdas/#/convite?'))
+
+  const parsed = parseProjectInviteHashParams(url)
+  assert.equal(parsed.repo, 'wagnermarques/estudo-evasao')
+  assert.equal(parsed.branch, 'main')
+  assert.equal(parsed.projectId, 'proj-default')
+  assert.equal(parsed.inviteId, 'inv-123')
+  assert.equal(parsed.role, 'advisor')
+  assert.equal(parsed.ownerName, 'Wagner')
+
+  const stamp = normalizeAuthorAttribution({ name: 'Profa. Maria', email: 'Maria@Univ.edu ', role: 'advisor' })
+  assert.deepEqual(stamp, { name: 'Profa. Maria', email: 'maria@univ.edu', role: 'advisor' })
+  assert.equal(normalizeAuthorAttribution({}), null)
+})
+
+test('Ciclo colaborativo bidirecional (sem isolamento): edição do convidado sincroniza de volta para o titular', () => {
+  const ownerPolicy = normalizeSharePolicy({
+    ownerEmail: 'wagner@fzl.org',
+    ownerName: 'Wagner',
+    visibility: 'private',
+    members: [
+      {
+        id: 'm-advisor',
+        name: 'Profa. Maria',
+        email: 'maria@univ.edu',
+        role: 'advisor',
+        status: 'pending',
+        updatedAt: '2026-12-08T10:00:00.000Z'
+      }
+    ],
+    updatedAt: '2026-12-08T10:00:00.000Z'
+  })
+
+  // Convidada (Prof(a). Orientador(a)) aceita o convite e edita uma hipótese com carimbo updatedBy
+  const advisorPolicyAfterAccept = {
+    ...ownerPolicy,
+    members: [
+      {
+        ...ownerPolicy.members[0],
+        status: 'active',
+        updatedAt: '2026-12-08T11:00:00.000Z'
+      }
+    ],
+    updatedAt: '2026-12-08T11:00:00.000Z'
+  }
+
+  const ownerHypotheses = [
+    {
+      id: 'h1',
+      code: 'H1',
+      title: 'Evasão no 1º ano',
+      contentHtml: '<p>Versão inicial do pesquisador.</p>',
+      status: 'formulacao',
+      createdBy: { name: 'Wagner', email: 'wagner@fzl.org', role: 'owner' },
+      updatedBy: { name: 'Wagner', email: 'wagner@fzl.org', role: 'owner' },
+      createdAt: '2026-12-08T10:00:00.000Z',
+      updatedAt: '2026-12-08T10:00:00.000Z'
+    }
+  ]
+
+  const advisorHypotheses = [
+    {
+      ...ownerHypotheses[0],
+      contentHtml: '<p>Versão revisada pela orientadora com sugestão de categoria.</p>',
+      status: 'em_analise',
+      updatedBy: { name: 'Profa. Maria', email: 'maria@univ.edu', role: 'advisor' },
+      updatedAt: '2026-12-08T11:15:00.000Z'
+    }
+  ]
+
+  // Pull no dispositivo do pesquisador titular
+  const mergedPolicy = mergeRemoteSharePolicy(ownerPolicy, advisorPolicyAfterAccept)
+  assert.equal(mergedPolicy.changed, true)
+  assert.equal(mergedPolicy.policy.members[0].status, 'active')
+
+  const mergedHyps = mergeRemoteHypotheses(ownerHypotheses, advisorHypotheses, [], [])
+  assert.equal(mergedHyps.updated, 1)
+  assert.equal(mergedHyps.hypotheses[0].status, 'em_analise')
+  assert.equal(mergedHyps.hypotheses[0].createdBy.email, 'wagner@fzl.org')
+  assert.equal(mergedHyps.hypotheses[0].updatedBy.email, 'maria@univ.edu')
+  assert.equal(mergedHyps.hypotheses[0].updatedBy.role, 'advisor')
 })

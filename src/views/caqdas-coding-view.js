@@ -16,6 +16,8 @@ import '@fzl/webcomponents-lit/reader-chapterview'
 import '@fzl/webcomponents-lit/reader-mark-bar'
 import '../components/caqdas-github-sync-panel.js'
 import '../components/caqdas-share-document-dialog.js'
+import '../components/caqdas-collab-role-bar.js'
+import { canPerform, getActiveRole } from '../services/role-session-service.js'
 import {
   anchorSelection,
   readerBlocksFromText,
@@ -1195,6 +1197,10 @@ export class CaqdasCodingView extends LitElement {
   // --- trechos ------------------------------------------------------------------------
 
   _handleSaveExcerpt() {
+    if (!canPerform('edit_excerpts')) {
+      alert(`Seu papel ativo (${getActiveRole().label}) não permite criar ou editar grifos.`)
+      return
+    }
     if (!this.selectedText || !this.selectionAnchor) {
       alert('Selecione primeiro um trecho do documento.')
       return
@@ -1219,6 +1225,10 @@ export class CaqdasCodingView extends LitElement {
   }
 
   _handleSaveTitle(quoteId, value) {
+    if (!canPerform('edit_excerpts')) {
+      this.editingExcerptId = ''
+      return
+    }
     const title = String(value || '').trim()
     this.editingExcerptId = ''
     if (!title) return
@@ -1226,6 +1236,10 @@ export class CaqdasCodingView extends LitElement {
   }
 
   _handleDeleteQuote(quote) {
+    if (!canPerform('edit_excerpts')) {
+      alert(`Seu papel ativo (${getActiveRole().label}) não permite remover grifos.`)
+      return
+    }
     if (!confirm(`Remover o trecho "${quote.title || quote.text.slice(0, 40)}"?`)) return
     researchStorage.removeQuotation(this.selectedDocId, quote.id)
   }
@@ -1500,6 +1514,7 @@ export class CaqdasCodingView extends LitElement {
     const githubCfg = getGithubConfig()
 
     return html`
+      <caqdas-collab-role-bar></caqdas-collab-role-bar>
       <div>
         <h1>Área de Codificação Qualitativa (Open & Thematic Coding)</h1>
         <p style="margin: 0; color: var(--md-sys-color-on-surface-variant, #49454f);">

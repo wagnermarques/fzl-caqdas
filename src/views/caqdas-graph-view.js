@@ -13,6 +13,7 @@ import {
   computeEdgePath
 } from '../services/excerpt-graph-utils.js'
 import { findHiddenGraphDocsForProject } from '../services/project-corpus-utils.js'
+import '../components/caqdas-collab-role-bar.js'
 import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
 import '@material/web/icon/icon.js'
@@ -1408,6 +1409,7 @@ export class CaqdasGraphView extends LitElement {
     }
 
     return html`
+      <caqdas-collab-role-bar></caqdas-collab-role-bar>
       <div class="page-header">
         <div>
           <h1>Todas as Marcações &amp; Grafo de Relações</h1>

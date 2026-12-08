@@ -98,6 +98,17 @@ export function normalizeHypothesis(raw, index = 0) {
     linkedCodeIds.push(clean)
   }
 
+  const normAuthor = (a) => {
+    if (!a || typeof a !== 'object') return null
+    const name = String(a.name || '').trim()
+    const email = String(a.email || '').trim().toLowerCase()
+    const role = String(a.role || '').trim()
+    if (!name && !email) return null
+    return { name: name || email, email, role: role || 'owner' }
+  }
+  const createdBy = normAuthor(h.createdBy)
+  const updatedBy = normAuthor(h.updatedBy) || createdBy
+
   return {
     id: String(h.id || `hyp-${index + 1}`),
     code: String(h.code || `H${index + 1}`).trim() || `H${index + 1}`,
@@ -106,6 +117,8 @@ export function normalizeHypothesis(raw, index = 0) {
     status,
     projectId: String(h.projectId || '').trim(),
     linkedCodeIds,
+    ...(createdBy ? { createdBy } : {}),
+    ...(updatedBy ? { updatedBy } : {}),
     createdAt,
     updatedAt
   }

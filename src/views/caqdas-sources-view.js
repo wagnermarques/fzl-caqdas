@@ -17,6 +17,8 @@ import '../components/caqdas-audio-recorder.js'
 import '../components/caqdas-legislation-panel.js'
 import '../components/caqdas-notebook-sync-panel.js'
 import '../components/caqdas-share-document-dialog.js'
+import '../components/caqdas-collab-role-bar.js'
+import { canPerform, getActiveRole } from '../services/role-session-service.js'
 
 export class CaqdasSourcesView extends LitElement {
   static styles = css`
@@ -1200,6 +1202,10 @@ export class CaqdasSourcesView extends LitElement {
   }
 
   async _handleFileDelete(e) {
+    if (!canPerform('delete_corpus')) {
+      alert(`Seu papel ativo (${getActiveRole().label}) protege o corpus primário contra exclusão.`)
+      return
+    }
     const file = e.detail?.file
     if (!file) return
     // Apaga em todas as fontes: nuvem (lixeira do Drive/OneDrive) e navegador.
@@ -1421,6 +1427,7 @@ export class CaqdasSourcesView extends LitElement {
     const activeFolder = this.currentFolder || `/${homeDirName}`
 
     return html`
+      <caqdas-collab-role-bar></caqdas-collab-role-bar>
       <div class="header-box">
         <div class="header-row">
           <div>

@@ -18,7 +18,8 @@ import {
   normalizeShareMember,
   normalizeShareLink,
   mergeRemoteSharePolicy,
-  buildSharedDocumentPayload
+  buildSharedDocumentPayload,
+  normalizeAuthorAttribution
 } from './share-utils.js'
 import { DEFAULT_NOTEBOOK_NAME, sanitizeNotebookName } from './notebook-utils.js'
 import {
@@ -113,6 +114,8 @@ export function normalizeExcerpt(raw, doc = null) {
     start === 0 && end === String(q.text || '').length && !q.prefix && !q.suffix &&
     !String(doc?.content || '').startsWith(text)
   const createdAt = typeof q.createdAt === 'string' ? q.createdAt : new Date(0).toISOString()
+  const createdBy = normalizeAuthorAttribution(q.createdBy)
+  const updatedBy = normalizeAuthorAttribution(q.updatedBy) || createdBy
   return {
     id: String(q.id || ''),
     docId: String(doc?.id || q.docId || ''),
@@ -130,6 +133,8 @@ export function normalizeExcerpt(raw, doc = null) {
     color: q.color ? String(q.color) : null,
     rects: Array.isArray(q.rects) ? q.rects : undefined,
     note: String(q.note || ''),
+    ...(createdBy ? { createdBy } : {}),
+    ...(updatedBy ? { updatedBy } : {}),
     createdAt,
     updatedAt: typeof q.updatedAt === 'string' ? q.updatedAt : createdAt
   }
@@ -138,6 +143,7 @@ export function normalizeExcerpt(raw, doc = null) {
 class ResearchStorageService {
   constructor() {
     this._binaryFiles = new Map()
+    this._authorStampProvider = null
     this._objectUrls = new Map()
     this._scope = userData.scope
     this._data = this._loadData()
@@ -1078,6 +1084,26 @@ class ResearchStorageService {
   // Cada trecho fica no próprio documento (doc.quotations), no escopo do usuário.
   // Modelo (EXCERPT_SCHEMA): ver normalizeExcerpt() abaixo.
 
+  setAuthorStampProvider(fn) {
+    this._authorStampProvider = typeof fn === 'function' ? fn : null
+  }
+
+  _resolveAuthorStamp(explicit = null) {
+    if (explicit) return normalizeAuthorAttribution(explicit)
+    if (this._authorStampProvider) {
+      try {
+        return normalizeAuthorAttribution(this._authorStampProvider())
+      } catch {
+        return null
+      }
+    }
+    const policy = this.getSharePolicy()
+    if (policy.ownerName || policy.ownerEmail) {
+      return normalizeAuthorAttribution({ name: policy.ownerName, email: policy.ownerEmail, role: 'owner' })
+    }
+    return null
+  }
+
   /**
    * Salva um trecho selecionado de um documento.
    * @param {string} docId documento de origem
@@ -1087,8 +1113,15 @@ class ResearchStorageService {
     const doc = this._data.documents.find((d) => d.id === docId)
     if (!doc) return null
     const now = new Date().toISOString()
+    const stamp = this._resolveAuthorStamp(excerpt?.createdBy)
     const newQuote = normalizeExcerpt(
-      { ...excerpt, id: excerpt?.id || newExcerptId(), createdAt: excerpt?.createdAt || now, updatedAt: now },
+      {
+        ...excerpt,
+        id: excerpt?.id || newExcerptId(),
+        ...(stamp ? { createdBy: excerpt?.createdBy || stamp, updatedBy: excerpt?.updatedBy || stamp } : {}),
+        createdAt: excerpt?.createdAt || now,
+        updatedAt: now
+      },
       doc
     )
     if (!newQuote.text) return null
@@ -1104,8 +1137,17 @@ class ResearchStorageService {
     const index = doc?.quotations?.findIndex((q) => q.id === quoteId) ?? -1
     if (index < 0) return null
     const current = doc.quotations[index]
+    const stamp = this._resolveAuthorStamp(updates?.updatedBy)
     const next = normalizeExcerpt(
-      { ...current, ...updates, id: current.id, createdAt: current.createdAt, updatedAt: new Date().toISOString() },
+      {
+        ...current,
+        ...updates,
+        id: current.id,
+        ...(current.createdBy ? { createdBy: current.createdBy } : {}),
+        ...(stamp ? { updatedBy: stamp } : {}),
+        createdAt: current.createdAt,
+        updatedAt: new Date().toISOString()
+      },
       doc
     )
     doc.quotations[index] = next
@@ -1562,9 +1604,13 @@ class ResearchStorageService {
   }
 
   addMemo(memo) {
+    const now = new Date().toISOString()
+    const stamp = this._resolveAuthorStamp(memo?.createdBy)
     const newMemo = {
       id: memo.id || `memo-${Date.now()}`,
-      createdDate: new Date().toISOString().split('T')[0],
+      createdDate: now.split('T')[0],
+      updatedAt: memo.updatedAt || now,
+      ...(stamp ? { createdBy: memo.createdBy || stamp, updatedBy: memo.updatedBy || stamp } : {}),
       ...memo
     }
     this._data.memos.push(newMemo)
@@ -1575,6 +1621,7 @@ class ResearchStorageService {
   addHypothesis(hypothesis = {}) {
     this._ensureHypothesesModel(this._data)
     const now = new Date().toISOString()
+    const stamp = this._resolveAuthorStamp(hypothesis?.createdBy)
     const nextIndex = this._data.hypotheses.length
     const nextNum = this._data.hypotheses.reduce((max, h) => {
       const m = String(h?.code || '').match(/^H(\d+)$/i)
@@ -1589,6 +1636,7 @@ class ResearchStorageService {
           hypothesis.projectId !== undefined
             ? String(hypothesis.projectId || '')
             : String(this.getActiveProjectId() || ''),
+        ...(stamp ? { createdBy: hypothesis.createdBy || stamp, updatedBy: hypothesis.updatedBy || stamp } : {}),
         createdAt: hypothesis.createdAt || now,
         updatedAt: now
       },
@@ -1604,11 +1652,14 @@ class ResearchStorageService {
     const idx = this._data.hypotheses.findIndex((h) => h.id === hypothesisId)
     if (idx < 0) return null
     const current = this._data.hypotheses[idx]
+    const stamp = this._resolveAuthorStamp(updates?.updatedBy)
     const next = normalizeHypothesis(
       {
         ...current,
         ...updates,
         id: current.id,
+        ...(current.createdBy ? { createdBy: current.createdBy } : {}),
+        ...(stamp ? { updatedBy: stamp } : {}),
         createdAt: current.createdAt,
         updatedAt: new Date().toISOString()
       },

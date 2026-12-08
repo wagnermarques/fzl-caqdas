@@ -4,6 +4,8 @@ import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
 import '@material/web/icon/icon.js'
 import '@material/web/textfield/outlined-text-field.js'
+import '../components/caqdas-collab-role-bar.js'
+import { canPerform, getActiveRole } from '../services/role-session-service.js'
 
 export class CaqdasCodebookView extends LitElement {
   static styles = css`
@@ -152,6 +154,10 @@ export class CaqdasCodebookView extends LitElement {
   }
 
   _handleSaveCode() {
+    if (!canPerform('edit_codebook')) {
+      alert(`Seu papel ativo (${getActiveRole().label}) não permite alterar o livro de códigos.`)
+      return
+    }
     if (!this.newCodeName.trim()) {
       alert('Informe o nome do código.')
       return
@@ -174,6 +180,10 @@ export class CaqdasCodebookView extends LitElement {
   }
 
   _handleSaveCategory() {
+    if (!canPerform('edit_codebook')) {
+      alert(`Seu papel ativo (${getActiveRole().label}) não permite criar categorias.`)
+      return
+    }
     const name = this.newCatName.trim()
     if (!name) {
       alert('Informe o nome da categoria.')
@@ -193,6 +203,7 @@ export class CaqdasCodebookView extends LitElement {
 
   render() {
     return html`
+      <caqdas-collab-role-bar></caqdas-collab-role-bar>
       <div class="header-row">
         <div>
           <h1>Livro de Códigos (Codebook & Categorias)</h1>
