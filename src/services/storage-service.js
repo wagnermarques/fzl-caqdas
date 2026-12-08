@@ -8,6 +8,11 @@ import {
   mergeExcerptGraphs
 } from './excerpt-graph-utils.js'
 import { mergeRemoteDocuments, mergeRemoteCodes, mergeRemoteCategories, mergeRemoteMemos } from './corpus-sync-utils.js'
+import {
+  normalizeHypothesis,
+  normalizeDeletedHypothesisMarks,
+  mergeRemoteHypotheses
+} from './hypotheses-utils.js'
 import { DEFAULT_NOTEBOOK_NAME, sanitizeNotebookName } from './notebook-utils.js'
 import {
   DEFAULT_PROJECT_ID,
@@ -426,6 +431,7 @@ class ResearchStorageService {
           }
         }
         this._ensureProjectsModel(parsed)
+        this._ensureHypothesesModel(parsed)
         return parsed
       } catch (e) {
         console.error('Error parsing stored research data:', e)
@@ -433,8 +439,19 @@ class ResearchStorageService {
     }
     const fresh = JSON.parse(JSON.stringify(INITIAL_RESEARCH_DATA))
     this._ensureProjectsModel(fresh)
+    this._ensureHypothesesModel(fresh)
     this._saveData(fresh, { localMutation: false })
     return fresh
+  }
+
+  _ensureHypothesesModel(data) {
+    if (!data || typeof data !== 'object') return
+    if (!Array.isArray(data.hypotheses)) {
+      data.hypotheses = []
+    } else {
+      data.hypotheses = data.hypotheses.filter(Boolean).map((h, i) => normalizeHypothesis(h, i))
+    }
+    data.deletedHypotheses = normalizeDeletedHypothesisMarks(data.deletedHypotheses)
   }
 
   _ensureProjectsModel(data) {
@@ -804,6 +821,16 @@ class ResearchStorageService {
     return this._data.memos || []
   }
 
+  getHypotheses() {
+    this._ensureHypothesesModel(this._data)
+    return this._data.hypotheses
+  }
+
+  getDeletedHypotheses() {
+    this._ensureHypothesesModel(this._data)
+    return this._data.deletedHypotheses
+  }
+
   addDocument(doc) {
     const newDoc = {
       id: doc.id || `doc-${Date.now()}`,
@@ -1137,6 +1164,24 @@ class ResearchStorageService {
   }
 
   /**
+   * Mescla hipóteses criadas/editadas em outro dispositivo respeitando `updatedAt` e exclusões.
+   */
+  importRemoteHypotheses(remoteHypotheses, remoteDeleted = []) {
+    const res = mergeRemoteHypotheses(
+      this.getHypotheses(),
+      remoteHypotheses,
+      remoteDeleted,
+      this.getDeletedHypotheses()
+    )
+    if (res.added > 0 || res.updated > 0 || res.removed > 0) {
+      this._data.hypotheses = res.hypotheses
+      this._data.deletedHypotheses = res.deletedHypotheses
+      this._saveData(this._data, { localMutation: false })
+    }
+    return { added: res.added, updated: res.updated, removed: res.removed }
+  }
+
+  /**
    * Importa trechos de um JSON exportado (mescla por id; o mais recente vence).
    * Códigos referenciados faltantes são restaurados antes da mesclagem dos trechos.
    * Marcas de exclusão (`deleted`) removem trechos locais que não foram editados depois da exclusão.
@@ -1369,6 +1414,68 @@ class ResearchStorageService {
     this._data.memos.push(newMemo)
     this._saveData(this._data)
     return newMemo
+  }
+
+  addHypothesis(hypothesis = {}) {
+    this._ensureHypothesesModel(this._data)
+    const now = new Date().toISOString()
+    const nextIndex = this._data.hypotheses.length
+    const nextNum = this._data.hypotheses.reduce((max, h) => {
+      const m = String(h?.code || '').match(/^H(\d+)$/i)
+      return m ? Math.max(max, Number(m[1])) : max
+    }, nextIndex)
+    const item = normalizeHypothesis(
+      {
+        ...hypothesis,
+        id: hypothesis.id || newRandomId('hyp'),
+        code: String(hypothesis.code || '').trim() || `H${nextNum + 1}`,
+        projectId:
+          hypothesis.projectId !== undefined
+            ? String(hypothesis.projectId || '')
+            : String(this.getActiveProjectId() || ''),
+        createdAt: hypothesis.createdAt || now,
+        updatedAt: now
+      },
+      nextIndex
+    )
+    this._data.hypotheses.push(item)
+    this._saveData(this._data)
+    return item
+  }
+
+  updateHypothesis(hypothesisId, updates = {}) {
+    this._ensureHypothesesModel(this._data)
+    const idx = this._data.hypotheses.findIndex((h) => h.id === hypothesisId)
+    if (idx < 0) return null
+    const current = this._data.hypotheses[idx]
+    const next = normalizeHypothesis(
+      {
+        ...current,
+        ...updates,
+        id: current.id,
+        createdAt: current.createdAt,
+        updatedAt: new Date().toISOString()
+      },
+      idx
+    )
+    this._data.hypotheses[idx] = next
+    this._saveData(this._data)
+    return next
+  }
+
+  deleteHypothesis(hypothesisId) {
+    if (!hypothesisId) return false
+    this._ensureHypothesesModel(this._data)
+    const before = this._data.hypotheses.length
+    this._data.hypotheses = this._data.hypotheses.filter((h) => h.id !== hypothesisId)
+    if (this._data.hypotheses.length === before) return false
+    const now = new Date().toISOString()
+    this._data.deletedHypotheses = normalizeDeletedHypothesisMarks([
+      ...this._data.deletedHypotheses,
+      { id: hypothesisId, deletedAt: now }
+    ])
+    this._saveData(this._data)
+    return true
   }
 
   resetToDefault() {

@@ -85,7 +85,8 @@ export class CaqdasReportsView extends LitElement {
       categories: this.categories,
       codes: this.codes,
       documents: this.documents,
-      memos: researchStorage.getMemos()
+      memos: researchStorage.getMemos(),
+      hypotheses: researchStorage.getHypotheses()
     }
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)

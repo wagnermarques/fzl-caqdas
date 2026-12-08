@@ -3,6 +3,8 @@
  * Sem dependências de DOM (testável em `node --test`).
  */
 
+import { stripHtmlToText, getHypothesisStatusMeta } from './hypotheses-utils.js'
+
 export const DEFAULT_NOTEBOOK_NAME = 'APP-CAQDAS-HOME-NOTEBOOK'
 export const NOTEBOOK_OAUTH_SCOPE = 'https://www.googleapis.com/auth/notebook'
 export const NOTEBOOK_API_BASE = 'https://notebook.googleapis.com/v1'
@@ -87,6 +89,7 @@ export function buildCorpusExcerptsSummaryMarkdown({
   documents = [],
   codes = [],
   categories = [],
+  hypotheses = [],
   graph = { relations: [] }
 } = {}) {
   const lines = []
@@ -99,6 +102,22 @@ export function buildCorpusExcerptsSummaryMarkdown({
   const catMap = new Map((Array.isArray(categories) ? categories : []).map((c) => [c.id, c]))
   const codeMap = new Map((Array.isArray(codes) ? codes : []).map((c) => [c.id, c]))
   const excerptById = new Map()
+
+  const hypList = Array.isArray(hypotheses) ? hypotheses : []
+  if (hypList.length > 0) {
+    lines.push('', '## Hipóteses de Pesquisa (Bardin)')
+    for (const h of hypList) {
+      const statusLabel = getHypothesisStatusMeta(h?.status).label
+      const codePrefix = h?.code ? `[${h.code}] ` : ''
+      const linked = (Array.isArray(h?.linkedCodeIds) ? h.linkedCodeIds : [])
+        .map((id) => codeMap.get(id)?.name)
+        .filter(Boolean)
+      lines.push(`- **${codePrefix}${h?.title || 'Hipótese'}** (${statusLabel})`)
+      const bodyText = stripHtmlToText(h?.contentHtml || h?.content || '')
+      if (bodyText) lines.push(`  - *Formulação:* ${bodyText}`)
+      if (linked.length) lines.push(`  - *Indicadores/Códigos:* ${linked.join(', ')}`)
+    }
+  }
 
   if (codeMap.size > 0) {
     lines.push('', '## Livro de Códigos (Codebook)')
@@ -158,9 +177,10 @@ export function buildFullCorpusMarkdownBundle({
   documents = [],
   codes = [],
   categories = [],
+  hypotheses = [],
   graph = { relations: [] }
 } = {}) {
-  const parts = [buildCorpusExcerptsSummaryMarkdown({ project, documents, codes, categories, graph })]
+  const parts = [buildCorpusExcerptsSummaryMarkdown({ project, documents, codes, categories, hypotheses, graph })]
   parts.push('', '---', '', '# Documentos Integrais do Corpus')
   for (const doc of Array.isArray(documents) ? documents : []) {
     const content = String(doc?.content || '').trim()

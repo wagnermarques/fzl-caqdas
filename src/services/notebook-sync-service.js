@@ -345,6 +345,7 @@ export async function syncCorpusToNotebook({ includeSummary = true, onProgress }
   const documents = researchStorage.getDocuments()
   const codes = researchStorage.getCodes()
   const categories = researchStorage.getCategories()
+  const hypotheses = researchStorage.getHypotheses()
   const graph = researchStorage.getExcerptGraph()
   const project = researchStorage.getProject() || {}
 
@@ -354,7 +355,7 @@ export async function syncCorpusToNotebook({ includeSummary = true, onProgress }
     ? `CAQDAS — Marcações e Grafo (${totalExcerpts} trechos, ${totalRelations} relações).md`
     : ''
   const summaryMarkdown = includeSummary
-    ? buildCorpusExcerptsSummaryMarkdown({ project, documents, codes, categories, graph })
+    ? buildCorpusExcerptsSummaryMarkdown({ project, documents, codes, categories, hypotheses, graph })
     : ''
 
   const plan = planNotebookSourceUploads({
@@ -426,10 +427,11 @@ export function downloadCorpusMarkdownBundle() {
   const documents = researchStorage.getDocuments()
   const codes = researchStorage.getCodes()
   const categories = researchStorage.getCategories()
+  const hypotheses = researchStorage.getHypotheses()
   const graph = researchStorage.getExcerptGraph()
   const project = researchStorage.getProject() || {}
 
-  const markdown = buildFullCorpusMarkdownBundle({ project, documents, codes, categories, graph })
+  const markdown = buildFullCorpusMarkdownBundle({ project, documents, codes, categories, hypotheses, graph })
   const baseName = sanitizeNotebookName(researchStorage.getNotebookName())
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-')

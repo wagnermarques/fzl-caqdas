@@ -193,6 +193,8 @@ export function buildProjectSnapshotFiles({
   activeProjectId = null,
   categories = null,
   memos = null,
+  hypotheses = null,
+  deletedHypotheses = null,
   documents = [],
   excerpts = {},
   grafo = {},
@@ -241,6 +243,8 @@ export function buildProjectSnapshotFiles({
       ...(activeProjectId ? { activeProjectId } : {}),
       ...(Array.isArray(categories) ? { categories } : {}),
       ...(Array.isArray(memos) ? { memos } : {}),
+      ...(Array.isArray(hypotheses) ? { hypotheses } : {}),
+      ...(Array.isArray(deletedHypotheses) && deletedHypotheses.length > 0 ? { deletedHypotheses } : {}),
       files: { documentos: 'documentos.json', trechos: 'trechos.json', grafo: 'grafo.json' }
     },
     documentos: { schema: DOCUMENTS_SCHEMA, savedAt: now, documents: serializedDocs },
@@ -291,6 +295,17 @@ export function applyRemoteProjectSnapshot({
     memosAdded = Number(storage.importRemoteMemos(remoteProjeto.memos)?.added || 0)
   }
 
+  let hypothesesRes = { added: 0, updated: 0, removed: 0 }
+  if (
+    (Array.isArray(remoteProjeto?.hypotheses) || Array.isArray(remoteProjeto?.deletedHypotheses)) &&
+    typeof storage.importRemoteHypotheses === 'function'
+  ) {
+    hypothesesRes = storage.importRemoteHypotheses(
+      remoteProjeto.hypotheses || [],
+      remoteProjeto.deletedHypotheses || []
+    ) || { added: 0, updated: 0, removed: 0 }
+  }
+
   const docsList = [
     ...(Array.isArray(remoteDocs?.documents) ? remoteDocs.documents : []),
     ...(Array.isArray(remoteTrechos?.documents) ? remoteTrechos.documents : [])
@@ -314,6 +329,9 @@ export function applyRemoteProjectSnapshot({
     docsUpdated: docsRes.updated || 0,
     categoriesAdded,
     memosAdded,
+    hypothesesAdded: hypothesesRes.added || 0,
+    hypothesesUpdated: hypothesesRes.updated || 0,
+    hypothesesRemoved: hypothesesRes.removed || 0,
     ...trechosRes,
     graphAdded: graphRes.added,
     graphUpdated: graphRes.updated,

@@ -27,7 +27,9 @@ export const INITIAL_RESEARCH_DATA = {
   categories: [],
   codes: [],
   documents: [],
-  memos: []
+  memos: [],
+  hypotheses: [],
+  deletedHypotheses: []
 }
 
 /**

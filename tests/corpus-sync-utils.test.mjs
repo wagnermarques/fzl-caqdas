@@ -366,6 +366,16 @@ describe('corpus-sync-utils', () => {
       project: { id: 'proj-default', name: 'Pesquisa', updatedAt: '2026-12-03T12:00:00.000Z' },
       categories: catRes.categories,
       memos: memoRes.memos,
+      hypotheses: [
+        {
+          id: 'hyp-1',
+          code: 'H1',
+          title: 'Formação docente',
+          contentHtml: '<p>Suposição</p>',
+          status: 'em_analise',
+          updatedAt: '2026-12-08T10:00:00.000Z'
+        }
+      ],
       documents: [{ id: 'doc-1', title: 'Artigo.pdf', tags: ['Edu'], quotations: [] }],
       excerpts: { schema: 'caqdas-trechos/v1', documents: [], excerpts: [] },
       grafo: { schema: 'caqdas-grafo/v1', nodes: {}, relations: [], deleted: [] }
@@ -373,6 +383,7 @@ describe('corpus-sync-utils', () => {
     assert.equal(snapshot.projeto.project.updatedAt, '2026-12-03T12:00:00.000Z')
     assert.equal(snapshot.projeto.categories.length, 2)
     assert.equal(snapshot.projeto.memos.length, 2)
+    assert.equal(snapshot.projeto.hypotheses.length, 1)
 
     const applied = applyRemoteProjectSnapshot({
       remoteProjeto: snapshot.projeto,
@@ -383,6 +394,7 @@ describe('corpus-sync-utils', () => {
         importProjectMeta: () => true,
         importRemoteCategories: () => ({ added: 1 }),
         importRemoteMemos: () => ({ added: 1 }),
+        importRemoteHypotheses: () => ({ added: 1, updated: 0, removed: 0 }),
         importRemoteDocuments: () => ({ added: 0, updated: 2 }),
         importExcerpts: () => ({ added: 0, updated: 0, removed: 0, skipped: 0, codesAdded: 1 }),
         importExcerptGraph: () => ({ added: 0, updated: 0, removed: 0 })
@@ -392,6 +404,7 @@ describe('corpus-sync-utils', () => {
     assert.equal(applied.docsUpdated, 2)
     assert.equal(applied.categoriesAdded, 1)
     assert.equal(applied.memosAdded, 1)
+    assert.equal(applied.hypothesesAdded, 1)
     assert.equal(applied.codesAdded, 1)
   })
 })

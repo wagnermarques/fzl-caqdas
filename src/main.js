@@ -37,6 +37,7 @@ import './views/caqdas-graph-view.js'
 import './views/caqdas-codebook-view.js'
 import './views/caqdas-matrix-view.js'
 import './views/caqdas-memos-view.js'
+import './views/caqdas-hypotheses-view.js'
 import './views/caqdas-reports-view.js'
 import './views/caqdas-theory-view.js'
 import './views/caqdas-app-docs-view.js'
@@ -106,6 +107,12 @@ createAppShell({
       title: 'Editor Google Docs',
       match: pattern('/google-docs'),
       render: () => html`<caqdas-google-docs-view></caqdas-google-docs-view>`
+    },
+    {
+      name: 'hipoteses',
+      title: 'Hipóteses de Pesquisa (Bardin)',
+      match: pattern('/hipoteses'),
+      render: () => html`<caqdas-hypotheses-view></caqdas-hypotheses-view>`
     },
     {
       name: 'codificacao',
@@ -191,6 +198,7 @@ createAppShell({
         id: 'analysis-section',
         label: 'Análise Qualitativa',
         items: [
+          { label: 'Hipóteses de Pesquisa (Bardin)', href: '#/hipoteses', icon: 'lightbulb' },
           { label: 'Área de Codificação', href: '#/codificacao', icon: 'edit_note' },
           { label: 'Grafo de Marcações', href: '#/grafo-marcacoes', icon: 'hub' },
           { label: 'Livro de Códigos (Codebook)', href: '#/codebook', icon: 'account_tree' },

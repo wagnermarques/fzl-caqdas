@@ -174,6 +174,11 @@ export class CaqdasHomeView extends LitElement {
             Área de Codificação
           </md-filled-button>
 
+          <md-outlined-button href="#/hipoteses">
+            <md-icon slot="icon">lightbulb</md-icon>
+            Hipóteses (Bardin)
+          </md-outlined-button>
+
           <md-outlined-button href="#/codebook">
             <md-icon slot="icon">account_tree</md-icon>
             Livro de Códigos

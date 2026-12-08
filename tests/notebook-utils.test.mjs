@@ -72,6 +72,16 @@ test('buildCorpusExcerptsSummaryMarkdown gera resumo com códigos, categorias, t
     ],
     codes: [{ id: 'c1', name: 'Autonomia', categoryId: 'cat1' }],
     categories: [{ id: 'cat1', name: 'Práticas' }],
+    hypotheses: [
+      {
+        id: 'h1',
+        code: 'H1',
+        title: 'Autonomia discente na EaD',
+        contentHtml: '<p>Maior autonomia com <strong>mediação docente</strong>.</p>',
+        status: 'em_analise',
+        linkedCodeIds: ['c1']
+      }
+    ],
     graph: {
       relations: [{ sourceId: 'e1', targetId: 'e1', label: 'reforça', note: 'Auto-referência' }],
     },
@@ -79,6 +89,9 @@ test('buildCorpusExcerptsSummaryMarkdown gera resumo com códigos, categorias, t
 
   assert.match(md, /# Projeto Bardin/)
   assert.match(md, /Pesquisa sobre Educação/)
+  assert.match(md, /## Hipóteses de Pesquisa \(Bardin\)/)
+  assert.match(md, /\*\*\[H1\] Autonomia discente na EaD\*\*/)
+  assert.match(md, /Maior autonomia com mediação docente\./)
   assert.match(md, /\*\*Autonomia\*\* \(Categoria: Práticas\)/)
   assert.match(md, /### Doc 1\.txt/)
   assert.match(md, /O estudante desenvolveu autonomia/)
