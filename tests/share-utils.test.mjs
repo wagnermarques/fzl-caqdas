@@ -10,7 +10,12 @@ import {
   resolveUserRoleInPolicy,
   mergeRemoteSharePolicy,
   buildSharedDocumentPayload,
-  parseSharedDocumentPayload
+  parseSharedDocumentPayload,
+  buildSharedDocumentUrl,
+  parseSharedDocumentHashParams,
+  encodeInlineSharePayload,
+  decodeInlineSharePayload,
+  buildImportedDocumentFromSharedPayload
 } from '../src/services/share-utils.js'
 
 test('RBAC: papéis padrão distinguem Titular, Prof(a). Orientador(a), Co-pesquisador e Somente leitura', () => {
@@ -159,4 +164,91 @@ test('buildSharedDocumentPayload e parseSharedDocumentPayload empacotam document
   assert.equal(parsed.sharedBy.name, 'Wagner')
 
   assert.throws(() => parseSharedDocumentPayload({ schema: 'invalido' }), /Pacote inválido/)
+})
+
+test('URLs públicas e compressão inline: round-trip completo de documento + grifos sem login', async () => {
+  const payload = buildSharedDocumentPayload({
+    doc: {
+      id: 'doc-pdf-1',
+      title: 'Parecer Ético — Educação',
+      type: 'pdf',
+      extension: '.pdf',
+      participant: 'P02',
+      content: 'Trecho com acentuação e análise temática de Bardin.',
+      quotations: [
+        {
+          id: 'q1',
+          text: 'análise temática de Bardin',
+          title: 'Referencial metodológico',
+          codeId: 'c1',
+          page: 2,
+          rects: [{ x: 0.1, y: 0.2, w: 0.5, h: 0.04 }]
+        }
+      ]
+    },
+    codes: [{ id: 'c1', name: 'Metodologia', color: '#0f766e', categoryId: 'cat-1' }],
+    categories: [{ id: 'cat-1', name: 'Teoria', color: '#0f766e' }],
+    sharedBy: { name: 'Wagner', role: 'owner' },
+    visibility: 'public'
+  })
+
+  const encoded = await encodeInlineSharePayload(payload)
+  assert.ok(encoded.startsWith('z.') || encoded.startsWith('u.'))
+
+  const url = buildSharedDocumentUrl({
+    baseUrl: 'https://wagnermarques.github.io/fzl-caqdas/',
+    source: 'inline',
+    data: encoded
+  })
+  assert.ok(url.startsWith('https://wagnermarques.github.io/fzl-caqdas/#/compartilhado/doc?'))
+
+  const params = parseSharedDocumentHashParams(url)
+  assert.equal(params.source, 'inline')
+  assert.equal(params.data, encoded)
+
+  const decoded = await decodeInlineSharePayload(params.data)
+  assert.equal(decoded.document.title, 'Parecer Ético — Educação')
+  assert.equal(decoded.quotations.length, 1)
+  assert.equal(decoded.quotations[0].page, 2)
+  assert.equal(decoded.quotations[0].rects.length, 1)
+})
+
+test('buildImportedDocumentFromSharedPayload reutiliza códigos existentes por nome e remapeia novos IDs', () => {
+  const payload = buildSharedDocumentPayload({
+    doc: {
+      id: 'doc-orig',
+      title: 'Entrevista P03',
+      content: 'A gestão democrática fortalece o vínculo escolar.',
+      quotations: [
+        { id: 'q1', text: 'gestão democrática', codeId: 'c-existing' },
+        { id: 'q2', text: 'vínculo escolar', codeId: 'c-new' }
+      ]
+    },
+    codes: [
+      { id: 'c-existing', name: 'Gestão', color: '#0ea5e9', categoryId: 'cat-existing' },
+      { id: 'c-new', name: 'Vínculo', color: '#10b981', categoryId: 'cat-new' }
+    ],
+    categories: [
+      { id: 'cat-existing', name: 'Institucional', color: '#0ea5e9' },
+      { id: 'cat-new', name: 'Relacional', color: '#10b981' }
+    ]
+  })
+
+  const imported = buildImportedDocumentFromSharedPayload(payload, {
+    existingCategories: [{ id: 'local-cat-1', name: 'institucional', color: '#000' }],
+    existingCodes: [{ id: 'local-code-1', name: 'Gestão', color: '#000', categoryId: 'local-cat-1' }],
+    suffix: 'test'
+  })
+
+  assert.equal(imported.categoriesToCreate.length, 1)
+  assert.equal(imported.categoriesToCreate[0].name, 'Relacional')
+  assert.equal(imported.codesToCreate.length, 1)
+  assert.equal(imported.codesToCreate[0].name, 'Vínculo')
+  assert.equal(imported.codesToCreate[0].categoryId, imported.categoriesToCreate[0].id)
+
+  assert.equal(imported.doc.id, 'doc-shared-test')
+  assert.ok(imported.doc.tags.includes('compartilhado'))
+  assert.equal(imported.doc.quotations.length, 2)
+  assert.equal(imported.doc.quotations[0].codeId, 'local-code-1')
+  assert.equal(imported.doc.quotations[1].codeId, imported.codesToCreate[0].id)
 })

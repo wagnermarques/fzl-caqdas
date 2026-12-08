@@ -42,6 +42,7 @@ import './views/caqdas-reports-view.js'
 import './views/caqdas-theory-view.js'
 import './views/caqdas-app-docs-view.js'
 import './views/caqdas-persistence-config-view.js'
+import './views/caqdas-shared-doc-view.js'
 import './components/caqdas-cloud-status-drawer-widget.js'
 
 createAppShell({
@@ -160,6 +161,12 @@ createAppShell({
       crumb: ['Config', 'Persistência & Nuvem'],
       match: pattern('/config/persistencia'),
       render: () => html`<caqdas-persistence-config-view></caqdas-persistence-config-view>`
+    },
+    {
+      name: 'compartilhado-doc',
+      title: 'Documento Compartilhado & Grifos',
+      match: pattern('/compartilhado/doc'),
+      render: () => html`<caqdas-shared-doc-view></caqdas-shared-doc-view>`
     }
   ],
   drawer: {

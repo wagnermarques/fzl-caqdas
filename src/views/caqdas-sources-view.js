@@ -16,6 +16,7 @@ import '@fzl/webcomponents-lit/camera-capture'
 import '../components/caqdas-audio-recorder.js'
 import '../components/caqdas-legislation-panel.js'
 import '../components/caqdas-notebook-sync-panel.js'
+import '../components/caqdas-share-document-dialog.js'
 
 export class CaqdasSourcesView extends LitElement {
   static styles = css`
@@ -448,7 +449,8 @@ export class CaqdasSourcesView extends LitElement {
     cloudPullStatus: { state: true },
     _cloudPulling: { state: true },
     _downloadingDocId: { state: true },
-    _syncingDocIds: { state: true }
+    _syncingDocIds: { state: true },
+    shareDialogDocId: { state: true }
   }
 
   constructor() {
@@ -478,6 +480,7 @@ export class CaqdasSourcesView extends LitElement {
     this.pendingCaptures = []
     this.cloudPullStatus = ''
     this._cloudPulling = false
+    this.shareDialogDocId = ''
     this._downloadingDocId = ''
     this._autoPulledFor = ''
   }
@@ -1614,6 +1617,17 @@ export class CaqdasSourcesView extends LitElement {
                         </span>
                       </div>
                       <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <button
+                          type="button"
+                          class="btn-local-file"
+                          title="Gerar link público (sem login) deste documento com todos os seus grifos"
+                          @click=${() => {
+                            this.shareDialogDocId = this.selectedDocForReading.id
+                          }}
+                        >
+                          <md-icon style="font-size: 16px;">share</md-icon>
+                          Compartilhar Documento &amp; Grifos
+                        </button>
                         ${researchStorage.hasLocalDocument(this.selectedDocForReading)
                           ? html`
                               <button
@@ -1665,10 +1679,25 @@ export class CaqdasSourcesView extends LitElement {
                 <span style="font-size: 0.9rem; color: #555;">
                   Pronto para selecionar evidências e codificar os trechos dos documentos?
                 </span>
-                <md-filled-button href="#/codificacao">
-                  <md-icon slot="icon">edit_note</md-icon>
-                  Ir para Área de Codificação (Bardin)
-                </md-filled-button>
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  ${this.documents.length > 0
+                    ? html`
+                        <md-outlined-button
+                          @click=${() => {
+                            const target = this.selectedDocForReading || this.documents[0]
+                            if (target?.id) this.shareDialogDocId = target.id
+                          }}
+                        >
+                          <md-icon slot="icon">share</md-icon>
+                          Compartilhar Documento &amp; Grifos
+                        </md-outlined-button>
+                      `
+                    : ''}
+                  <md-filled-button href="#/codificacao">
+                    <md-icon slot="icon">edit_note</md-icon>
+                    Ir para Área de Codificação (Bardin)
+                  </md-filled-button>
+                </div>
               </div>
             </div>
           `
@@ -1832,6 +1861,14 @@ export class CaqdasSourcesView extends LitElement {
             </div>
           `
         : ''}
+
+      <caqdas-share-document-dialog
+        ?open=${Boolean(this.shareDialogDocId)}
+        document-id=${this.shareDialogDocId}
+        @caqdas-share-close=${() => {
+          this.shareDialogDocId = ''
+        }}
+      ></caqdas-share-document-dialog>
     `
   }
 }

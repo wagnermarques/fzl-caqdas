@@ -476,3 +476,188 @@ export function parseSharedDocumentPayload(raw) {
     relations: Array.isArray(raw.relations) ? raw.relations.filter(Boolean) : []
   }
 }
+
+/**
+ * Monta a URL direta do aplicativo para visualização pública de documento + grifos sem login.
+ */
+export function buildSharedDocumentUrl({ baseUrl = '', source = 'inline', id = '', data = '', apiKey = '', url = '' } = {}) {
+  const params = new URLSearchParams()
+  params.set('source', String(source || 'inline').trim())
+  if (id) params.set('id', String(id).trim())
+  if (data) params.set('data', String(data).trim())
+  if (apiKey) params.set('k', String(apiKey).trim())
+  if (url) params.set('url', String(url).trim())
+  const cleanBase = String(baseUrl || '').split('#')[0]
+  return `${cleanBase}#/compartilhado/doc?${params.toString()}`
+}
+
+/**
+ * Extrai parâmetros de `#/compartilhado/doc?source=...&id=...`.
+ */
+export function parseSharedDocumentHashParams(hashOrSearch = '') {
+  const raw = String(hashOrSearch || '')
+  const qIndex = raw.indexOf('?')
+  const query = qIndex >= 0 ? raw.slice(qIndex + 1) : raw.replace(/^[#?]+/, '')
+  const params = new URLSearchParams(query)
+  return {
+    source: (params.get('source') || '').trim().toLowerCase(),
+    id: (params.get('id') || '').trim(),
+    data: (params.get('data') || '').trim(),
+    apiKey: (params.get('k') || params.get('key') || '').trim(),
+    url: (params.get('url') || '').trim()
+  }
+}
+
+function bytesToBase64Url(bytes) {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+}
+
+function base64UrlToBytes(str) {
+  const padded = String(str || '')
+    .replace(/-/g, '+')
+    .replace(/_/g, '/')
+    .padEnd(Math.ceil(String(str || '').length / 4) * 4, '=')
+  const binary = atob(padded)
+  const out = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i)
+  return out
+}
+
+async function streamTransformBytes(bytes, StreamCtor) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new StreamCtor('deflate-raw'))
+  const buf = await new Response(stream).arrayBuffer()
+  return new Uint8Array(buf)
+}
+
+/**
+ * Codifica um pacote `caqdas-documento-grifos/v1` em string compacta URL-safe (`z.` comprimido ou `u.` UTF-8).
+ */
+export async function encodeInlineSharePayload(payload) {
+  const json = JSON.stringify(payload)
+  const utf8 = new TextEncoder().encode(json)
+  if (typeof CompressionStream === 'function' && typeof Blob === 'function' && typeof Response === 'function') {
+    try {
+      const compressed = await streamTransformBytes(utf8, CompressionStream)
+      return `z.${bytesToBase64Url(compressed)}`
+    } catch {
+      // Fallback para UTF-8 sem compressão
+    }
+  }
+  return `u.${bytesToBase64Url(utf8)}`
+}
+
+/**
+ * Decodifica uma string gerada por `encodeInlineSharePayload` e valida o pacote.
+ */
+export async function decodeInlineSharePayload(encoded) {
+  const raw = String(encoded || '').trim()
+  if (!raw) throw new Error('Link compartilhado vazio ou incompleto.')
+  let jsonText = ''
+  if (raw.startsWith('z.')) {
+    if (typeof DecompressionStream !== 'function') {
+      throw new Error('Este navegador não suporta descompressão de links compactados (DecompressionStream).')
+    }
+    const bytes = base64UrlToBytes(raw.slice(2))
+    const plain = await streamTransformBytes(bytes, DecompressionStream)
+    jsonText = new TextDecoder().decode(plain)
+  } else {
+    const body = raw.startsWith('u.') ? raw.slice(2) : raw
+    jsonText = new TextDecoder().decode(base64UrlToBytes(body))
+  }
+  return parseSharedDocumentPayload(JSON.parse(jsonText))
+}
+
+/**
+ * Prepara categorias, códigos, documento e grifos para importação segura como cópia no corpus local
+ * sem sobrescrever documentos ou códigos existentes.
+ */
+export function buildImportedDocumentFromSharedPayload(
+  rawPayload,
+  { existingCodes = [], existingCategories = [], suffix = '' } = {}
+) {
+  const payload = parseSharedDocumentPayload(rawPayload)
+  const tag = suffix || `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+
+  const catByName = new Map(
+    (Array.isArray(existingCategories) ? existingCategories : [])
+      .filter((c) => c?.id && c?.name)
+      .map((c) => [String(c.name).trim().toLowerCase(), c])
+  )
+  const categoryIdMap = new Map()
+  const categoriesToCreate = []
+
+  for (const cat of payload.categories) {
+    const key = String(cat.name || '').trim().toLowerCase()
+    const existing = key ? catByName.get(key) : null
+    if (existing) {
+      categoryIdMap.set(cat.id, existing.id)
+    } else {
+      const newId = `cat-imp-${tag}-${categoriesToCreate.length + 1}`
+      categoryIdMap.set(cat.id, newId)
+      categoriesToCreate.push({
+        id: newId,
+        name: cat.name || 'Categoria importada',
+        color: cat.color || '#006a6a',
+        description: cat.description || ''
+      })
+    }
+  }
+
+  const codeByName = new Map(
+    (Array.isArray(existingCodes) ? existingCodes : [])
+      .filter((c) => c?.id && c?.name)
+      .map((c) => [String(c.name).trim().toLowerCase(), c])
+  )
+  const codeIdMap = new Map()
+  const codesToCreate = []
+
+  for (const code of payload.codes) {
+    const key = String(code.name || '').trim().toLowerCase()
+    const existing = key ? codeByName.get(key) : null
+    if (existing) {
+      codeIdMap.set(code.id, existing.id)
+    } else {
+      const newId = `code-imp-${tag}-${codesToCreate.length + 1}`
+      codeIdMap.set(code.id, newId)
+      codesToCreate.push({
+        id: newId,
+        name: code.name || 'Código importado',
+        color: code.color || '#006a6a',
+        categoryId: code.categoryId ? categoryIdMap.get(code.categoryId) || null : null
+      })
+    }
+  }
+
+  const doc = payload.document
+  const newDocId = `doc-shared-${tag}`
+  const importedQuotations = payload.quotations.map((q, idx) => ({
+    ...q,
+    id: `q-imp-${tag}-${idx + 1}`,
+    codeId: q.codeId ? codeIdMap.get(q.codeId) || q.codeId : null
+  }))
+
+  const importedDoc = {
+    id: newDocId,
+    title: doc.title,
+    type: doc.type || 'text',
+    extension: doc.extension || '',
+    mimeType: doc.mimeType || '',
+    participant: doc.participant || (payload.sharedBy?.name ? `Compartilhado por ${payload.sharedBy.name}` : 'Compartilhado'),
+    tags: Array.from(new Set([...(Array.isArray(doc.tags) ? doc.tags : []), 'compartilhado'])),
+    content: doc.content || '',
+    ...(Array.isArray(doc.docxBlocks) && doc.docxBlocks.length > 0 ? { docxBlocks: doc.docxBlocks } : {}),
+    ...(doc.legislation ? { legislation: doc.legislation } : {}),
+    quotations: importedQuotations
+  }
+
+  return {
+    doc: importedDoc,
+    categoriesToCreate,
+    codesToCreate,
+    quotationsCount: importedQuotations.length
+  }
+}

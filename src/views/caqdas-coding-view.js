@@ -15,6 +15,7 @@ import '@material/web/select/select-option.js'
 import '@fzl/webcomponents-lit/reader-chapterview'
 import '@fzl/webcomponents-lit/reader-mark-bar'
 import '../components/caqdas-github-sync-panel.js'
+import '../components/caqdas-share-document-dialog.js'
 import {
   anchorSelection,
   readerBlocksFromText,
@@ -585,7 +586,8 @@ export class CaqdasCodingView extends LitElement {
     pdfjs: { state: true },
     githubSyncBusy: { state: true },
     githubSyncStatus: { state: true },
-    _githubConfigured: { state: true }
+    _githubConfigured: { state: true },
+    shareDialogOpen: { state: true }
   }
 
   constructor() {
@@ -610,6 +612,7 @@ export class CaqdasCodingView extends LitElement {
     this.githubSyncBusy = false
     this.githubSyncStatus = null
     this._githubConfigured = isGithubConfigured()
+    this.shareDialogOpen = false
     this.readerController = new CaqdasDocxCodingController(this, { fontSize: 16 })
     this.cloudController = new CaqdasPersonalCloudDocsController(this)
   }
@@ -1528,6 +1531,22 @@ export class CaqdasCodingView extends LitElement {
           + Legislação
         </button>
 
+        ${doc
+          ? html`
+              <button
+                type="button"
+                class="tool-btn"
+                title="Gerar link público (sem login) deste documento com todos os seus grifos"
+                @click=${() => {
+                  this.shareDialogOpen = true
+                }}
+              >
+                <md-icon>share</md-icon>
+                Compartilhar Documento &amp; Grifos
+              </button>
+            `
+          : ''}
+
         <fzl-reader-chapterview
           variant="pill"
           color=${persistenceChipColor}
@@ -1818,6 +1837,14 @@ export class CaqdasCodingView extends LitElement {
         @fzl-bar-close=${this._handleMarkClose}
         @pointerdown=${this._onBarPointerDown}
       ></fzl-reader-mark-bar>
+
+      <caqdas-share-document-dialog
+        ?open=${this.shareDialogOpen}
+        document-id=${doc?.id || ''}
+        @caqdas-share-close=${() => {
+          this.shareDialogOpen = false
+        }}
+      ></caqdas-share-document-dialog>
     `
   }
 }
