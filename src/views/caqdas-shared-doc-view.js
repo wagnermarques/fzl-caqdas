@@ -600,7 +600,7 @@ export class CaqdasSharedDocView extends LitElement {
                               ? html`<span class="badge" style="background: ${color}22; color: #0f172a;">${code.name}</span>`
                               : nothing}
                             ${cat ? html`<span class="badge">${cat.name}</span>` : nothing}
-                            ${Number.isFinite(Number(q.page))
+                            ${Number(q.page) > 0
                               ? html`<span class="badge">Pág. ${q.page}</span>`
                               : nothing}
                           </div>

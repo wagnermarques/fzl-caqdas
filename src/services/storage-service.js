@@ -974,6 +974,11 @@ class ResearchStorageService {
     return res
   }
 
+  getDocument(docId) {
+    if (!docId) return null
+    return this.getAllDocuments().find((d) => d.id === docId) || null
+  }
+
   exportSharedDocument(docId, { sharedBy = null, visibility = 'public', note = '', hidePrivateNotes = false } = {}) {
     const doc = this.getAllDocuments().find((d) => d.id === docId)
     if (!doc) return null
