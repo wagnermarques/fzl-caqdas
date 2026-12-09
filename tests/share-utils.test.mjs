@@ -349,3 +349,30 @@ test('Ciclo colaborativo bidirecional (sem isolamento): edição do convidado si
   assert.equal(mergedHyps.hypotheses[0].updatedBy.email, 'maria@univ.edu')
   assert.equal(mergedHyps.hypotheses[0].updatedBy.role, 'advisor')
 })
+
+test('Ética CEP/LGPD: hidePrivateNotes remove notas e memos privados dos grifos ao compartilhar publicamente', () => {
+  const payload = buildSharedDocumentPayload({
+    doc: {
+      id: 'doc-ethic',
+      title: 'Entrevista Anonimizada P07',
+      content: 'Relato de campo sobre acolhimento.',
+      quotations: [
+        {
+          id: 'q1',
+          text: 'acolhimento',
+          title: 'Acolhimento inicial',
+          note: 'Nota privada do pesquisador mencionando nome real',
+          memo: 'Memo preliminar sigiloso'
+        }
+      ]
+    },
+    visibility: 'public',
+    hidePrivateNotes: true
+  })
+
+  assert.equal(payload.privacy.hidePrivateNotes, true)
+  assert.equal(payload.quotations.length, 1)
+  assert.equal(payload.quotations[0].note, undefined)
+  assert.equal(payload.quotations[0].memo, undefined)
+  assert.equal(payload.quotations[0].title, 'Acolhimento inicial')
+})

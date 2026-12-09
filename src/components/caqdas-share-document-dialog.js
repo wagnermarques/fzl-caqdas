@@ -17,6 +17,7 @@ export class CaqdasShareDocumentDialog extends LitElement {
     open: { type: Boolean, reflect: true },
     documentId: { type: String, attribute: 'document-id' },
     includePdfBinary: { state: true },
+    hidePrivateNotes: { state: true },
     statusMsg: { state: true }
   }
 
@@ -148,11 +149,13 @@ export class CaqdasShareDocumentDialog extends LitElement {
     this.open = false
     this.documentId = ''
     this.includePdfBinary = true
+    this.hidePrivateNotes = true
     this.statusMsg = ''
     this.shareController = new FzlShareController(this, {
       roles: DEFAULT_SHARE_ROLES,
       adapter: createCaqdasShareAdapter({
-        getIncludePdfBinary: () => this.includePdfBinary
+        getIncludePdfBinary: () => this.includePdfBinary,
+        getHidePrivateNotes: () => this.hidePrivateNotes
       })
     })
   }
@@ -172,7 +175,10 @@ export class CaqdasShareDocumentDialog extends LitElement {
   _handleDownloadJson(doc) {
     if (!doc) return
     try {
-      downloadSharedDocumentJson(doc.id, { visibility: 'public' })
+      downloadSharedDocumentJson(doc.id, {
+        visibility: 'public',
+        hidePrivateNotes: this.hidePrivateNotes
+      })
       this.statusMsg = 'Pacote .caqdas-share.json baixado com sucesso.'
     } catch (err) {
       this.statusMsg = err?.message || 'Erro ao exportar pacote JSON.'
@@ -232,6 +238,20 @@ export class CaqdasShareDocumentDialog extends LitElement {
                   </div>
                 `
               : nothing}
+
+          <label class="pdf-option" style="background: #fffbeb; border-color: #fde68a; color: #92400e;">
+            <input
+              type="checkbox"
+              .checked=${this.hidePrivateNotes}
+              @change=${(e) => {
+                this.hidePrivateNotes = Boolean(e.target.checked)
+              }}
+            />
+            <span>
+              <strong>Ética CEP/LGPD — Ocultar notas/memos privados dos grifos</strong> ao gerar o link ou baixar o
+              pacote compartilhado (recomendado para proteger anotações preliminares e dados sensíveis).
+            </span>
+          </label>
 
           <fzl-share-dialog
             inline

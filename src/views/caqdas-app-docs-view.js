@@ -172,6 +172,65 @@ export class CaqdasAppDocsView extends LitElement {
           </li>
         </ul>
       </div>
+
+      <div class="card">
+        <h2 style="margin-top: 0; color: var(--md-sys-color-primary, #006a6a);">
+          Compartilhamento, Papéis &amp; Fluxo do(a) Prof(a). Orientador(a)
+        </h2>
+        <div class="grid-2">
+          <div class="step-card">
+            <div style="margin-bottom: 8px;">
+              <span class="step-num">A</span>
+              <strong>Compartilhar Documento + Grifos (Sem Login)</strong>
+            </div>
+            <p style="margin: 0; font-size: 0.92rem; color: #444; line-height: 1.5;">
+              Em <a class="ext-link" href="#/codificacao">Área de Codificação</a> ou <a class="ext-link" href="#/fontes">Fontes</a>,
+              clique em <em>Compartilhar Documento &amp; Grifos</em> para gerar um link direto (<code>#/compartilhado/doc</code>)
+              ou baixar um pacote <code>.caqdas-share.json</code>. Visitantes visualizam o texto (ou PDF), todos os grifos coloridos
+              e códigos diretamente no app <strong>sem precisar fazer login</strong>, com opção de importar uma cópia para o próprio corpus.
+            </p>
+          </div>
+
+          <div class="step-card">
+            <div style="margin-bottom: 8px;">
+              <span class="step-num">B</span>
+              <strong>Equipe, Papéis &amp; Sincronização Bidirecional</strong>
+            </div>
+            <p style="margin: 0; font-size: 0.92rem; color: #444; line-height: 1.5;">
+              Em <a class="ext-link" href="#/compartilhamento">Equipe, Papéis &amp; Compartilhamento</a>, convide
+              <strong>Prof(a). Orientador(a)</strong>, <strong>Co-pesquisador(a)</strong> ou <strong>Somente leitura</strong>.
+              Convidados com papel de edição aceitam o convite em <code>#/convite</code> e conectam-se ao mesmo repositório
+              privado GitHub do projeto <strong>sem isolamento de usuário</strong>: alterações em grifos, hipóteses, códigos e memos
+              sincronizam bidirecionalmente com carimbo de autoria (<code>createdBy</code> / <code>updatedBy</code>).
+            </p>
+          </div>
+
+          <div class="step-card">
+            <div style="margin-bottom: 8px;">
+              <span class="step-num">C</span>
+              <strong>Pareceres de Orientação (Pendente / Atendido)</strong>
+            </div>
+            <p style="margin: 0; font-size: 0.92rem; color: #444; line-height: 1.5;">
+              Na tela <a class="ext-link" href="#/memos">Memos &amp; Diário de Bordo</a>, o(a) Prof(a). Orientador(a) pode registrar
+              <em>Pareceres de Orientação</em> vinculados a hipóteses, códigos ou grifos específicos, com selo visual
+              <strong>🎓 Orientação</strong> e alternância de status <strong>⏳ Pendente</strong> / <strong>✅ Atendido</strong>.
+            </p>
+          </div>
+
+          <div class="step-card">
+            <div style="margin-bottom: 8px;">
+              <span class="step-num">D</span>
+              <strong>Ética (CEP/LGPD) &amp; Pasta no Google Drive</strong>
+            </div>
+            <p style="margin: 0; font-size: 0.92rem; color: #444; line-height: 1.5;">
+              Antes de gerar links públicos, o aplicativo solicita confirmação ética CEP/LGPD e oferece a opção
+              <em>Ocultar notas/memos privados</em>. Em <a class="ext-link" href="#/compartilhamento">Equipe &amp; Compartilhamento</a>,
+              use o assistente do Google Drive para compartilhar a pasta <code>/APP-CAQDAS-HOME-DIR</code> diretamente com o e-mail
+              do(a) orientador(a).
+            </p>
+          </div>
+        </div>
+      </div>
     `
   }
 }

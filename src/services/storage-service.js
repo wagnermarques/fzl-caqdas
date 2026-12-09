@@ -974,7 +974,7 @@ class ResearchStorageService {
     return res
   }
 
-  exportSharedDocument(docId, { sharedBy = null, visibility = 'public', note = '' } = {}) {
+  exportSharedDocument(docId, { sharedBy = null, visibility = 'public', note = '', hidePrivateNotes = false } = {}) {
     const doc = this.getAllDocuments().find((d) => d.id === docId)
     if (!doc) return null
     const normalizedDoc = {
@@ -989,7 +989,8 @@ class ResearchStorageService {
       sharedBy,
       visibility,
       note,
-      projectName: this.getProject()?.name || ''
+      projectName: this.getProject()?.name || '',
+      hidePrivateNotes
     })
   }
 
@@ -1606,16 +1607,41 @@ class ResearchStorageService {
   addMemo(memo) {
     const now = new Date().toISOString()
     const stamp = this._resolveAuthorStamp(memo?.createdBy)
+    const isAdvisor = memo.kind === 'advisor_note' || memo.targetType === 'advisor_note'
     const newMemo = {
       id: memo.id || `memo-${Date.now()}`,
       createdDate: now.split('T')[0],
       updatedAt: memo.updatedAt || now,
+      kind: isAdvisor ? 'advisor_note' : memo.kind || 'theoretical',
+      ...(isAdvisor ? { advisorStatus: memo.advisorStatus === 'resolved' ? 'resolved' : 'pending' } : {}),
+      ...(memo.linkedTargetType ? { linkedTargetType: String(memo.linkedTargetType) } : {}),
+      ...(memo.linkedTargetId ? { linkedTargetId: String(memo.linkedTargetId) } : {}),
+      ...(memo.linkedTargetLabel ? { linkedTargetLabel: String(memo.linkedTargetLabel) } : {}),
+      isPrivate: Boolean(memo.isPrivate),
       ...(stamp ? { createdBy: memo.createdBy || stamp, updatedBy: memo.updatedBy || stamp } : {}),
       ...memo
     }
     this._data.memos.push(newMemo)
     this._saveData(this._data)
     return newMemo
+  }
+
+  updateMemo(memoId, updates = {}) {
+    const idx = this._data.memos.findIndex((m) => m.id === memoId)
+    if (idx < 0) return null
+    const current = this._data.memos[idx]
+    const stamp = this._resolveAuthorStamp(updates?.updatedBy)
+    const next = {
+      ...current,
+      ...updates,
+      id: current.id,
+      ...(current.createdBy ? { createdBy: current.createdBy } : {}),
+      ...(stamp ? { updatedBy: stamp } : {}),
+      updatedAt: new Date().toISOString()
+    }
+    this._data.memos[idx] = next
+    this._saveData(this._data)
+    return next
   }
 
   addHypothesis(hypothesis = {}) {

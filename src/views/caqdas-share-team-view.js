@@ -7,7 +7,11 @@ import '@material/web/icon/icon.js'
 import '../components/caqdas-github-sync-panel.js'
 import { researchStorage } from '../services/storage-service.js'
 import { getGithubConfig } from '../services/github-sync-service.js'
-import { createCaqdasShareAdapter, DEFAULT_SHARE_ROLES } from '../services/share-service.js'
+import {
+  createCaqdasShareAdapter,
+  shareGoogleDriveHomeFolderWithEmail,
+  DEFAULT_SHARE_ROLES
+} from '../services/share-service.js'
 import { buildProjectInviteUrl } from '../services/share-utils.js'
 import {
   getActiveRole,
@@ -27,7 +31,12 @@ export class CaqdasShareTeamView extends LitElement {
     session: { state: true },
     quickInviteRole: { state: true },
     quickInviteUrl: { state: true },
-    copiedQuick: { state: true }
+    copiedQuick: { state: true },
+    driveShareEmail: { state: true },
+    driveShareRole: { state: true },
+    driveShareBusy: { state: true },
+    driveShareStatus: { state: true },
+    driveShareError: { state: true }
   }
 
   static styles = css`
@@ -173,6 +182,11 @@ export class CaqdasShareTeamView extends LitElement {
     this.quickInviteRole = 'advisor'
     this.quickInviteUrl = ''
     this.copiedQuick = false
+    this.driveShareEmail = ''
+    this.driveShareRole = 'reader'
+    this.driveShareBusy = false
+    this.driveShareStatus = ''
+    this.driveShareError = ''
     this._unsubRole = null
     this.shareController = new FzlShareController(this, {
       roles: DEFAULT_SHARE_ROLES,
@@ -222,6 +236,26 @@ export class CaqdasShareTeamView extends LitElement {
       }, 2200)
     } catch {
       this.copiedQuick = false
+    }
+  }
+
+  async _handleShareDriveFolder(e) {
+    e.preventDefault()
+    this.driveShareBusy = true
+    this.driveShareStatus = ''
+    this.driveShareError = ''
+    try {
+      const res = await shareGoogleDriveHomeFolderWithEmail(this.driveShareEmail, {
+        role: this.driveShareRole
+      })
+      this.driveShareStatus = `Pasta /${researchStorage.getHomeDirName()} compartilhada com ${res.email} (${
+        res.role === 'writer' ? 'Editor' : 'Leitor'
+      }) no Google Drive.`
+      this.driveShareEmail = ''
+    } catch (err) {
+      this.driveShareError = err?.message || 'Não foi possível compartilhar a pasta no Google Drive.'
+    } finally {
+      this.driveShareBusy = false
     }
   }
 
@@ -338,6 +372,45 @@ export class CaqdasShareTeamView extends LitElement {
           require-privacy-confirm
           privacy-notice="Antes de liberar acesso por link ou público ao projeto, confirme que dados sensíveis e identidades de participantes seguem as diretrizes do Comitê de Ética (CEP) e da LGPD."
         ></fzl-share-dialog>
+
+        <div class="card">
+          <h2>Assistente Google Drive — Compartilhar Pasta do Corpus (<code>/${researchStorage.getHomeDirName()}</code>)</h2>
+          <p style="margin: 0; font-size: 0.86rem; color: #475569;">
+            Compartilhe diretamente a pasta do Google Drive com o e-mail do(a) <strong>Prof(a). Orientador(a)</strong>
+            ou co-pesquisador(a) para que os PDFs e documentos originais vinculados ao projeto fiquem acessíveis continuamente.
+          </p>
+          <form class="invite-row" @submit=${this._handleShareDriveFolder}>
+            <input
+              type="email"
+              required
+              placeholder="email.orientador@universidade.edu.br"
+              style="flex: 1; min-width: 220px; font: inherit; font-size: 0.88rem; padding: 8px 12px; border-radius: 8px; border: 1px solid #cbd5e1;"
+              .value=${this.driveShareEmail}
+              @input=${(e) => {
+                this.driveShareEmail = e.target.value
+              }}
+            />
+            <select
+              .value=${this.driveShareRole}
+              @change=${(e) => {
+                this.driveShareRole = e.target.value
+              }}
+            >
+              <option value="reader">Leitor no Drive (recomendado p/ Orientador)</option>
+              <option value="writer">Editor no Drive (co-pesquisador)</option>
+            </select>
+            <md-filled-button type="submit" ?disabled=${this.driveShareBusy || !canManage}>
+              <md-icon slot="icon">folder_shared</md-icon>
+              ${this.driveShareBusy ? 'Compartilhando...' : 'Compartilhar Pasta no Drive'}
+            </md-filled-button>
+          </form>
+          ${this.driveShareStatus
+            ? html`<div style="font-size: 0.85rem; color: #065f46; font-weight: 600;">✅ ${this.driveShareStatus}</div>`
+            : nothing}
+          ${this.driveShareError
+            ? html`<div style="font-size: 0.85rem; color: #b91c1c; font-weight: 600;">⚠️ ${this.driveShareError}</div>`
+            : nothing}
+        </div>
 
         <div class="card">
           <h2>Matriz de Papéis de Pesquisa (RBAC)</h2>

@@ -135,6 +135,55 @@ export async function grantGoogleDriveAnyoneReader(token, fileId) {
   return res.ok
 }
 
+/**
+ * Compartilha a pasta inicial `/APP-CAQDAS-HOME-DIR` no Google Drive com o e-mail
+ * do(a) Prof(a). Orientador(a) ou Co-pesquisador(a) para acesso contínuo aos PDFs e documentos brutos.
+ */
+export async function shareGoogleDriveHomeFolderWithEmail(email, { role = 'reader', cloudController = null } = {}) {
+  const cleanEmail = String(email || '').trim().toLowerCase()
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    throw new Error('Informe um e-mail Google válido para compartilhar a pasta do corpus.')
+  }
+  const cloudCfg = researchStorage.getCloudSyncConfig()
+  const token = await resolveGoogleDriveToken(cloudController)
+  if (!token) {
+    throw new Error('Faça login com Google (com acesso ao Google Drive) antes de compartilhar a pasta automaticamente.')
+  }
+  let folderId = String(cloudCfg.googleDriveFolderId || '').trim()
+  if (!folderId) {
+    const ctrl = getCloudController(cloudController)
+    if (typeof ctrl.ensureHomeFolder === 'function') {
+      folderId = (await ctrl.ensureHomeFolder('google-drive', token)) || ''
+    }
+  }
+  if (!folderId) {
+    throw new Error('A pasta inicial /APP-CAQDAS-HOME-DIR ainda não foi criada no seu Google Drive.')
+  }
+
+  const driveRole = role === 'writer' ? 'writer' : 'reader'
+  const res = await fetch(`${DRIVE_API}/files/${encodeURIComponent(folderId)}/permissions?sendNotificationEmail=true`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      type: 'user',
+      role: driveRole,
+      emailAddress: cleanEmail
+    })
+  })
+  if (!res.ok) {
+    throw new Error(`O Google Drive recusou o compartilhamento da pasta (${res.status}).`)
+  }
+  return {
+    folderId,
+    folderUrl: `https://drive.google.com/drive/folders/${encodeURIComponent(folderId)}`,
+    email: cleanEmail,
+    role: driveRole
+  }
+}
+
 async function publishJsonToGoogleDrive({ token, payload, fileName, cloudController = null }) {
   const cloudCfg = researchStorage.getCloudSyncConfig()
   let homeFolderId = cloudCfg.googleDriveFolderId || ''
@@ -238,6 +287,7 @@ export async function publishSharedDocumentLink(
     visibility = 'link_readonly',
     note = '',
     includePdfBinary = false,
+    hidePrivateNotes = false,
     preferredProvider = 'auto',
     cloudController = null
   } = {}
@@ -249,7 +299,8 @@ export async function publishSharedDocumentLink(
   const payload = researchStorage.exportSharedDocument(docId, {
     sharedBy: identity,
     visibility,
-    note
+    note,
+    hidePrivateNotes
   })
 
   const driveToken = await resolveGoogleDriveToken(cloudController)
@@ -338,11 +389,12 @@ export async function publishSharedDocumentLink(
 /**
  * Baixa o pacote `caqdas-documento-grifos/v1` em JSON local (fallback universal / envio manual).
  */
-export function downloadSharedDocumentJson(docId, { visibility = 'public', note = '' } = {}) {
+export function downloadSharedDocumentJson(docId, { visibility = 'public', note = '', hidePrivateNotes = false } = {}) {
   const payload = researchStorage.exportSharedDocument(docId, {
     sharedBy: resolveCurrentIdentity(),
     visibility,
-    note
+    note,
+    hidePrivateNotes
   })
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' })
   const url = URL.createObjectURL(blob)
@@ -498,7 +550,11 @@ export function importSharedDocumentToCorpus(rawPayload) {
  * Cria um adaptador `FzlSharePersistenceAdapter` conectado ao `researchStorage`
  * para uso direto com `FzlShareController`, `<fzl-share-dialog>` e `<fzl-members-roles-manager>`.
  */
-export function createCaqdasShareAdapter({ cloudController = null, getIncludePdfBinary = null } = {}) {
+export function createCaqdasShareAdapter({
+  cloudController = null,
+  getIncludePdfBinary = null,
+  getHidePrivateNotes = null
+} = {}) {
   return {
     loadPolicy() {
       const policy = researchStorage.getSharePolicy()
@@ -529,10 +585,12 @@ export function createCaqdasShareAdapter({ cloudController = null, getIncludePdf
     async createShareLink(input) {
       if (input.targetType === 'document' && input.targetId) {
         const includePdfBinary = typeof getIncludePdfBinary === 'function' ? Boolean(getIncludePdfBinary()) : false
+        const hidePrivateNotes = typeof getHidePrivateNotes === 'function' ? Boolean(getHidePrivateNotes()) : false
         const result = await publishSharedDocumentLink(input.targetId, {
           visibility: input.visibility || 'link_readonly',
           note: input.note || '',
           includePdfBinary,
+          hidePrivateNotes,
           cloudController
         })
         return result.link

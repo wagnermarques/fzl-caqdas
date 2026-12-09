@@ -36,13 +36,13 @@ Este documento delineia a evolução do *fzl-caqdas* e da biblioteca *fzl-fund-u
 * 📊 Dashboard de Progresso
 
 #+BEGIN_EXAMPLE
-Progresso Geral (Share & Papéis): [ 83% ] (20/24 tarefas)
-[█████████████████░░░]
+Progresso Geral (Share & Papéis): [ 100% ] (24/24 tarefas)
+[████████████████████]
 Onda 1: Domínio de Compartilhamento, RBAC & Sync JSON       [████████████████████] 100% DONE [5/5]
 Onda 2: Web Components Reutilizáveis no fzl-fund-ui         [████████████████████] 100% DONE [5/5]
 Onda 3: Compartilhar Documento + Grifos (Público sem Login) [████████████████████] 100% DONE [5/5]
 Onda 4: Projeto Compartilhado, Papéis & Sync Bidirecional   [████████████████████] 100% DONE [5/5]
-Onda 5: Fluxo Prof(a). Orientador(a) & Ética (CEP/LGPD)     [░░░░░░░░░░░░░░░░░░░░]   0% TODO [0/4]
+Onda 5: Fluxo Prof(a). Orientador(a) & Ética (CEP/LGPD)     [████████████████████] 100% DONE [4/4]
 #+END_EXAMPLE
 
 * 🚀 Detalhamento das Ondas e Tarefas
@@ -99,17 +99,17 @@ Habilitar convites para o projeto inteiro, aplicação de papéis nas telas do a
 - [X] DONE Tarefa 4.4: Registrar atribuição ~createdBy~ / ~updatedBy~ em grifos, hipóteses e memos para que titular, co-pesquisador e orientador(a) identifiquem autoria e filtrem contribuições por pesquisador (apoio à fidelidade intercodificador de Bardin, 2011, p. 150).
 - [X] DONE Tarefa 4.5: Testar ciclo completo de edição colaborativa (Usuário B edita grifo/hipótese/memo → push atômico → Usuário A recebe no pull automático sem conflitos).
 
-** ONDA 5: Fluxo Especializado de *Prof(a). Orientador(a)* & Ética (CEP/LGPD) [0/4]
+** ONDA 5: Fluxo Especializado de *Prof(a). Orientador(a)* & Ética (CEP/LGPD) [4/4]
 :PROPERTIES:
 :CATEGORY: share-wave-5
-:STATUS: TODO
+:STATUS: DONE
 :END:
 Refinar a experiência de orientação acadêmica e garantir salvaguardas éticas antes de qualquer exposição pública.
 
-- [ ] TODO Tarefa 5.1: Adicionar notas/pareceres de orientação vinculáveis a grifos, códigos e hipóteses (com selo visual *Orientação* e status *Pendente / Atendido*), sincronizados bidirecionalmente no repositório do projeto.
-- [ ] TODO Tarefa 5.2: Implementar checklist ético CEP/LGPD obrigatório antes de ativar visibilidade ~link_readonly~ ou ~public~ (confirmação de anonimização de participantes e opção *"Ocultar notas/memos privados"*).
-- [ ] TODO Tarefa 5.3: Assistente de compartilhamento da pasta do Google Drive (~/APP-CAQDAS-HOME-DIR~) com o e-mail da orientadora para acesso contínuo aos PDFs e documentos brutos vinculados.
-- [ ] TODO Tarefa 5.4: Documentar o fluxo completo em ~src/views/caqdas-app-docs-view.js~ e atualizar testes de integração/build.
+- [X] DONE Tarefa 5.1: Adicionar notas/pareceres de orientação vinculáveis a grifos, códigos e hipóteses (com selo visual *Orientação* e status *Pendente / Atendido*), sincronizados bidirecionalmente no repositório do projeto.
+- [X] DONE Tarefa 5.2: Implementar checklist ético CEP/LGPD obrigatório antes de ativar visibilidade ~link_readonly~ ou ~public~ (confirmação de anonimização de participantes e opção *"Ocultar notas/memos privados"*).
+- [X] DONE Tarefa 5.3: Assistente de compartilhamento da pasta do Google Drive (~/APP-CAQDAS-HOME-DIR~) com o e-mail da orientadora para acesso contínuo aos PDFs e documentos brutos vinculados.
+- [X] DONE Tarefa 5.4: Documentar o fluxo completo em ~src/views/caqdas-app-docs-view.js~ e atualizar testes de integração/build.
 
 * 📅 Registro de Entregas e Marcos
 
@@ -118,4 +118,5 @@ Refinar a experiência de orientação acadêmica e garantir salvaguardas ética
 | 2026-12-08 | Planejamento + Onda 1 (1.1–1.5) | Commit ~74e2778~ · Tests ~59/59~ · Pages run ~48087445055~ | Criado plano em 5 ondas (~share-features.org~) e entregue toda a Onda 1: ~share-utils.js~ (RBAC com ~owner~/~advisor~/~co_researcher~/~viewer~, ~mergeRemoteSharePolicy~, ~buildSharedDocumentPayload~), persistência em ~storage-service.js~, sync em ~projeto.json~ via GitHub e testes em ~tests/share-utils.test.mjs~. |
 | 2026-12-08 | Onda 2 (2.1–2.5) | ~fzl-fund-ui~ ~86d5ca8~ · ~fzl-caqdas~ ~cc22391~ · Tests ~60/60~ · Pages run ~48125388417~ | Criados ~FzlShareController~ + ~FzlMemoryShareAdapter~ (~FzlSharePersistenceAdapter~), ~<fzl-members-roles-manager>~, ~<fzl-share-dialog>~ e ~<fzl-shared-context-banner>~ em ~@fzl/webcomponents-lit~, com typecheck ~tsc --noEmit~, build/tipos ~vite-plugin-dts~ e teste unitário em ~tests/share-controller.test.mjs~. |
 | 2026-12-08 | Onda 3 (3.1–3.5) | Commit ~99eb50a~ · Tests ~62/62~ · Pages run ~48129173622~ | Entregue compartilhamento público sem login de documento + grifos: ~src/services/share-service.js~ (adaptador ~FzlSharePersistenceAdapter~ + publicação Drive/Gist/link compacto + download ~.caqdas-share.json~), ~<caqdas-share-document-dialog>~ em Codificação e Fontes, rota pública ~#/compartilhado/doc~ (~caqdas-shared-doc-view.js~) com ~<fzl-shared-context-banner>~, suporte a PDFs com fallback em texto paginado e botão *"Importar cópia para meu corpus"*. |
-| 2026-12-08 | Onda 4 (4.1–4.5) | Tests ~64/64~ · Build OK | Entregue projeto compartilhado, papéis e sincronização bidirecional sem isolamento: ~src/services/role-session-service.js~ (~getActiveRole~, ~canPerform~, ~acceptCollaborativeInvite~), rota ~#/compartilhamento~ (~caqdas-share-team-view.js~), rota ~#/convite~ (~caqdas-invite-accept-view.js~), ~<caqdas-collab-role-bar>~ + guardas RBAC em ~coding~, ~sources~, ~hypotheses~, ~codebook~, ~memos~ e ~graph~, carimbo ~createdBy~/~updatedBy~ e testes de ciclo colaborativo bidirecional. |
+| 2026-12-08 | Onda 4 (4.1–4.5) | Commit ~9cd0570~ · Tests ~64/64~ · Pages run ~48179946713~ | Entregue projeto compartilhado, papéis e sincronização bidirecional sem isolamento: ~src/services/role-session-service.js~ (~getActiveRole~, ~canPerform~, ~acceptCollaborativeInvite~), rota ~#/compartilhamento~ (~caqdas-share-team-view.js~), rota ~#/convite~ (~caqdas-invite-accept-view.js~), ~<caqdas-collab-role-bar>~ + guardas RBAC em ~coding~, ~sources~, ~hypotheses~, ~codebook~, ~memos~ e ~graph~, carimbo ~createdBy~/~updatedBy~ e testes de ciclo colaborativo bidirecional. |
+| 2026-12-08 | Onda 5 (5.1–5.4) | Tests ~65/65~ · Build OK · 100% Concluído | Entregues pareceres de orientação (selo *Orientação* + status *Pendente / Atendido* + vínculo a grifos/códigos/hipóteses em ~caqdas-memos-view.js~), filtro ético CEP/LGPD ~hidePrivateNotes~, assistente de compartilhamento da pasta Google Drive ~/APP-CAQDAS-HOME-DIR~ em ~caqdas-share-team-view.js~, documentação completa em ~caqdas-app-docs-view.js~ e testes finais. |

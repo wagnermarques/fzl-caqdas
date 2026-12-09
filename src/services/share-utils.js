@@ -365,13 +365,22 @@ export function buildSharedDocumentPayload({
   sharedBy = null,
   visibility = 'public',
   note = '',
-  projectName = ''
+  projectName = '',
+  hidePrivateNotes = false
 } = {}) {
   if (!doc || typeof doc !== 'object') {
     throw new Error('Documento inválido para compartilhamento.')
   }
 
-  const quotations = Array.isArray(doc.quotations) ? doc.quotations.filter(Boolean) : []
+  const rawQuotations = Array.isArray(doc.quotations) ? doc.quotations.filter(Boolean) : []
+  const quotations = hidePrivateNotes
+    ? rawQuotations.map((q) => {
+        const clean = { ...q }
+        delete clean.note
+        delete clean.memo
+        return clean
+      })
+    : rawQuotations
   const quoteIds = new Set(quotations.map((q) => String(q.id || '')).filter(Boolean))
   const usedCodeIds = new Set(quotations.map((q) => String(q.codeId || '')).filter(Boolean))
 
@@ -413,6 +422,9 @@ export function buildSharedDocumentPayload({
     },
     projectName: String(projectName || '').trim(),
     note: String(note || '').trim(),
+    privacy: {
+      hidePrivateNotes: Boolean(hidePrivateNotes)
+    },
     document: {
       id: String(doc.id || ''),
       title: String(doc.title || 'Documento compartilhado').trim(),
