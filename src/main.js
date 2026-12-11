@@ -46,6 +46,7 @@ import './views/caqdas-persistence-config-view.js'
 import './views/caqdas-shared-doc-view.js'
 import './views/caqdas-share-team-view.js'
 import './views/caqdas-invite-accept-view.js'
+import './views/caqdas-meeting-view.js'
 import './components/caqdas-cloud-status-drawer-widget.js'
 
 createAppShell({
@@ -182,6 +183,15 @@ createAppShell({
       title: 'Aceitar Convite de Projeto',
       match: pattern('/convite'),
       render: () => html`<caqdas-invite-accept-view></caqdas-invite-accept-view>`
+    },
+    {
+      name: 'reuniao',
+      title: 'Reunião Online & Orientação',
+      crumb: ['Comunicação', 'Reunião online'],
+      match: (segments, query) =>
+        pattern('/reuniao/:room')(segments, query) ?? pattern('/reuniao')(segments, query),
+      render: ({ params, query }) =>
+        html`<caqdas-meeting-view room-id=${params?.room ?? ''} expires-at=${query?.exp ?? ''}></caqdas-meeting-view>`
     }
   ],
   drawer: {
@@ -234,6 +244,13 @@ createAppShell({
         label: 'Saídas & Integração',
         items: [
           { label: 'Relatórios & Python/Pandas', href: '#/relatorios', icon: 'analytics' }
+        ]
+      },
+      {
+        id: 'communication-section',
+        label: 'Comunicação',
+        items: [
+          { label: 'Reunião online', href: '#/reuniao', icon: 'video_call' }
         ]
       },
       {

@@ -1,0 +1,731 @@
+import { LitElement, html, css, nothing } from 'lit'
+import { live } from 'lit/directives/live.js'
+import { authService } from 'fzl-fund-appshell--lit'
+import '@material/web/button/filled-button.js'
+import '@material/web/button/outlined-button.js'
+import '@material/web/button/text-button.js'
+import '@material/web/icon/icon.js'
+import '@material/web/textfield/outlined-text-field.js'
+import '@material/web/select/outlined-select.js'
+import '@material/web/select/select-option.js'
+import '@fzl/webcomponents-lit/webrtc-call'
+import {
+  DEFAULT_FREE_STUN_SERVERS,
+  inspectWebRtcEnvironment,
+  getBrowserConnectionProfile,
+  parseInviteExpiration,
+  isInviteExpired,
+  buildTimedInviteUrl
+} from '@fzl/webcomponents-lit/webrtc-call'
+import {
+  getSupabaseClient,
+  getSupabaseConfig,
+  saveLocalSupabaseConfig
+} from '../services/supabase-client.js'
+import { createSupabaseSignalingAdapter } from '../services/meeting-signaling.js'
+
+const MAX_LOG_ENTRIES = 120
+
+const TTL_OPTIONS = [
+  { value: '15', label: '15 minutos' },
+  { value: '60', label: '1 hora' },
+  { value: '240', label: '4 horas' },
+  { value: '1440', label: '24 horas' },
+  { value: '0', label: 'Sem expiração' }
+]
+
+function randomRoomCode() {
+  const num = Math.floor(1000 + Math.random() * 9000)
+  return `pesquisa-${num}`
+}
+
+function timeStamp() {
+  return new Date().toLocaleTimeString('pt-BR', { hour12: false })
+}
+
+function formatDateTime(ms) {
+  return new Intl.DateTimeFormat('pt-BR', {
+    dateStyle: 'short',
+    timeStyle: 'short'
+  }).format(new Date(ms))
+}
+
+/**
+ * View de Reunião Online (Vídeo, Áudio, Compartilhamento de Tela e Chat) com
+ * sinalização em tempo real via Supabase Realtime Broadcast + Presence
+ * (espelhando o padrão do biblereaderapp com fallback manual sem servidor).
+ */
+export class CaqdasMeetingView extends LitElement {
+  static properties = {
+    roomId: { type: String, attribute: 'room-id' },
+    expiresAt: { type: String, attribute: 'expires-at' },
+    _roomInput: { state: true },
+    _displayName: { state: true },
+    _ttlMinutes: { state: true },
+    _now: { state: true },
+    _envReport: { state: true },
+    _onlinePeers: { state: true },
+    _adapter: { state: true },
+    _showDiag: { state: true },
+    _showSupabaseConfig: { state: true },
+    _supabaseUrlInput: { state: true },
+    _supabaseKeyInput: { state: true },
+    _diagLogs: { state: true },
+    _toastMessage: { state: true }
+  }
+
+  static styles = css`
+    :host {
+      display: block;
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 16px 20px 80px;
+      color: var(--md-sys-color-on-surface);
+    }
+    .header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+    h1 {
+      font-size: 1.5rem;
+      margin: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--md-sys-color-primary, #006a6a);
+    }
+    .subtitle {
+      margin: 0 0 18px;
+      font-size: 0.94rem;
+      color: var(--md-sys-color-on-surface-variant);
+      line-height: 1.5;
+    }
+    .room-panel {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 12px;
+      padding: 16px;
+      margin-bottom: 18px;
+      border-radius: 12px;
+      border: 1px solid var(--md-sys-color-outline-variant, #e0e0e0);
+      background: var(--md-sys-color-surface);
+    }
+    .room-panel md-outlined-text-field,
+    .room-panel md-outlined-select {
+      flex: 1 1 170px;
+    }
+    .room-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .expiry-banner {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      margin-bottom: 16px;
+      border-radius: 10px;
+      background: var(--md-sys-color-secondary-container, #cce8e7);
+      color: var(--md-sys-color-on-secondary-container, #051f1f);
+      font-size: 0.88rem;
+    }
+    .supabase-box {
+      padding: 14px 16px;
+      margin-bottom: 16px;
+      border-radius: 12px;
+      border: 1px dashed var(--md-sys-color-outline, #79747e);
+      background: var(--md-sys-color-surface-container-low, #f7fafa);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      font-size: 0.88rem;
+    }
+    .supabase-fields {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: flex-end;
+    }
+    .supabase-fields md-outlined-text-field {
+      flex: 1 1 240px;
+    }
+    .browser-info {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 10px 14px;
+      margin-bottom: 16px;
+      border-radius: 10px;
+      border: 1px solid var(--md-sys-color-outline-variant, #e0e0e0);
+      background: var(--md-sys-color-surface-container-low, #f5f7f7);
+      font-size: 0.86rem;
+      line-height: 1.45;
+      color: var(--md-sys-color-on-surface-variant);
+    }
+    .browser-info strong {
+      color: var(--md-sys-color-on-surface);
+    }
+    .browser-info.warn {
+      border-color: var(--md-sys-color-error, #ba1a1a);
+      background: var(--md-sys-color-error-container, #ffdad6);
+      color: var(--md-sys-color-on-error-container, #410002);
+    }
+    .expired-card {
+      padding: 32px 20px;
+      text-align: center;
+      border-radius: 12px;
+      border: 1px solid var(--md-sys-color-error, #ba1a1a);
+      background: var(--md-sys-color-error-container, #ffdad6);
+      color: var(--md-sys-color-on-error-container, #410002);
+    }
+    .expired-card md-icon {
+      --md-icon-size: 40px;
+      margin-bottom: 8px;
+    }
+    .expired-card h2 {
+      margin: 0 0 8px;
+      font-size: 1.15rem;
+    }
+    .expired-card p {
+      margin: 0 0 18px;
+      font-size: 0.92rem;
+      line-height: 1.5;
+    }
+    .diag-panel {
+      margin-top: 18px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--md-sys-color-outline-variant, #d0d0d0);
+      background: var(--md-sys-color-surface-container-low, #f5f7f7);
+    }
+    .diag-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .diag-title {
+      font-weight: 600;
+      font-size: 0.95rem;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .diag-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 8px;
+      margin-bottom: 12px;
+      font-size: 0.82rem;
+    }
+    .diag-stat {
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: var(--md-sys-color-surface);
+      border: 1px solid var(--md-sys-color-outline-variant, #e0e0e0);
+    }
+    .diag-stat strong {
+      display: block;
+      font-size: 0.72rem;
+      color: var(--md-sys-color-on-surface-variant);
+      text-transform: uppercase;
+    }
+    .diag-log {
+      margin: 0;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: #0f172a;
+      color: #e2e8f0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.78rem;
+      line-height: 1.5;
+      max-height: 220px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%);
+      background: var(--md-sys-color-inverse-surface, #313033);
+      color: var(--md-sys-color-inverse-on-surface, #f4eff4);
+      padding: 10px 18px;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+      z-index: 100;
+    }
+  `
+
+  constructor() {
+    super()
+    const sbCfg = getSupabaseConfig()
+    this._roomInput = randomRoomCode()
+    this._displayName = 'Pesquisador(a)'
+    this._ttlMinutes = '60'
+    this._now = Date.now()
+    this._envReport = null
+    this._onlinePeers = []
+    this._adapter = null
+    this._showDiag = false
+    this._showSupabaseConfig = false
+    this._supabaseUrlInput = sbCfg.url || ''
+    this._supabaseKeyInput = sbCfg.anonKey || ''
+    this._diagLogs = []
+    this._toastMessage = null
+    this._toastTimer = null
+    this._clockTimer = null
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    if (this.roomId) {
+      this._roomInput = this.roomId
+    }
+    this._now = Date.now()
+    this._clockTimer = setInterval(() => {
+      this._now = Date.now()
+    }, 15_000)
+    this._resolveDisplayName()
+    this._inspectBrowser()
+  }
+
+  async _inspectBrowser() {
+    try {
+      const report = await inspectWebRtcEnvironment()
+      this._envReport = report
+      const profile = getBrowserConnectionProfile(report.browserName)
+      this._appendLog(
+        `Navegador: ${report.browserName} (${report.isPwaStandalone ? 'PWA' : 'Aba'}), timeout típico: ${profile.windowLabel}`
+      )
+    } catch {
+      // Ambiente sem navigator completo
+    }
+  }
+
+  firstUpdated() {
+    this._ensureAdapter()
+
+    const exp = this._expirationMs()
+    if (exp !== null) {
+      const expired = this._now > exp
+      this._appendLog(
+        expired
+          ? `AVISO: link expirado em ${formatDateTime(exp)} (agora: ${formatDateTime(this._now)}).`
+          : `Convite com validade até ${formatDateTime(exp)}.`
+      )
+    }
+  }
+
+  _ensureAdapter(forceRecreate = false) {
+    if (this._adapter && !forceRecreate) return
+    if (forceRecreate && this._adapter) {
+      this._adapter.disconnect?.()
+      this._adapter = null
+    }
+    const callEl = this.renderRoot.querySelector('fzl-webrtc-call')
+    if (!callEl) return
+    const peerId = callEl.controller?.localPeerId
+    const sb = getSupabaseClient()
+    if (sb) {
+      this._adapter = createSupabaseSignalingAdapter({
+        supabase: sb,
+        localPeerId: peerId,
+        displayName: this._displayName,
+        roomId: this._roomInput,
+        onLog: (msg) => this._appendLog(msg),
+        onPresenceChange: (peers) => {
+          this._onlinePeers = peers
+          this._appendLog(`Presença na sala: ${peers.length} participante(s)`)
+        }
+      })
+      this._appendLog(`Sala Supabase pronta (${this._roomInput}), peerId=${peerId || 'auto'}`)
+    } else {
+      this._appendLog('Supabase não configurado; operando em modo manual (copiar/colar convite).')
+    }
+  }
+
+  updated(changed) {
+    if (changed.has('roomId') && this.roomId) {
+      this._roomInput = this.roomId
+    }
+    if (changed.has('expiresAt')) {
+      this._now = Date.now()
+    }
+    this._ensureAdapter()
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback()
+    clearInterval(this._clockTimer)
+    this._adapter?.disconnect?.()
+  }
+
+  _expirationMs() {
+    return parseInviteExpiration(this.expiresAt)
+  }
+
+  _isExpired() {
+    return isInviteExpired(this._expirationMs(), this._now)
+  }
+
+  _appendLog(message) {
+    const entry = `[${timeStamp()}] ${message}`
+    this._diagLogs = [...this._diagLogs.slice(-(MAX_LOG_ENTRIES - 1)), entry]
+  }
+
+  async _resolveDisplayName() {
+    const socialUser = authService.getCurrentUser?.()
+    if (socialUser?.name) {
+      this._displayName = socialUser.name
+      return
+    }
+    const sb = getSupabaseClient()
+    if (!sb) return
+    try {
+      const { data } = await sb.auth.getUser()
+      const user = data?.user
+      const name =
+        user?.user_metadata?.full_name ||
+        user?.user_metadata?.name ||
+        user?.email?.split('@')[0]
+      if (name && this._displayName === 'Pesquisador(a)') {
+        this._displayName = name
+      }
+    } catch {
+      // Usuário não autenticado — mantém nome padrão editável
+    }
+  }
+
+  _showToast(msg) {
+    this._toastMessage = msg
+    clearTimeout(this._toastTimer)
+    this._toastTimer = setTimeout(() => {
+      this._toastMessage = null
+      this.requestUpdate()
+    }, 2800)
+  }
+
+  _newRoom() {
+    const code = randomRoomCode()
+    this._roomInput = code
+    window.location.hash = `#/reuniao/${encodeURIComponent(code)}`
+    this._appendLog(`Nova sala selecionada: ${code}`)
+    this._showToast(`Nova sala criada: ${code}`)
+  }
+
+  _saveSupabaseConfig() {
+    saveLocalSupabaseConfig({
+      url: this._supabaseUrlInput,
+      anonKey: this._supabaseKeyInput
+    })
+    this._ensureAdapter(true)
+    this._showSupabaseConfig = false
+    const active = Boolean(getSupabaseClient())
+    this._showToast(active ? 'Supabase Realtime ativado para a sala!' : 'Configuração local do Supabase removida.')
+  }
+
+  _copyInviteLink() {
+    const room = this._roomInput.trim() || randomRoomCode()
+    const baseUrl = `${location.origin}${location.pathname}`
+    const { url, expiresAt: exp } = buildTimedInviteUrl({
+      baseUrl,
+      routePrefix: '#/reuniao/',
+      roomId: room,
+      ttlMinutes: Number(this._ttlMinutes)
+    })
+
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(url).then(() => {
+        const msg = exp
+          ? `Link copiado (válido até ${formatDateTime(exp)})!`
+          : 'Link de convite copiado!'
+        this._showToast(msg)
+        this._appendLog(msg)
+      })
+    }
+  }
+
+  _copyDiagLog() {
+    const text = this._diagLogs.join('\n')
+    if (navigator.clipboard && text) {
+      navigator.clipboard.writeText(text).then(() => {
+        this._showToast('Log de diagnóstico copiado!')
+      })
+    }
+  }
+
+  _renderBrowserInfo() {
+    if (!this._envReport) return ''
+    const env = this._envReport
+    const profile = getBrowserConnectionProfile(env.browserName)
+    const blocked =
+      !env.isSecureContext ||
+      !env.rtcSupported ||
+      env.cameraPermission === 'denied' ||
+      env.microphonePermission === 'denied'
+
+    return html`
+      <div class="browser-info ${blocked ? 'warn' : ''}">
+        <md-icon style="font-size:20px;--md-icon-size:20px;margin-top:2px;">
+          ${blocked ? 'warning' : 'info'}
+        </md-icon>
+        <div>
+          <div>
+            <strong>${env.browserName}</strong> (${env.isPwaStandalone ? 'App instalado / PWA' : 'Navegador'}) ·
+            Tempo limite típico de conexão: <strong>${profile.windowLabel}</strong>
+          </div>
+          <div>${profile.note}</div>
+          ${!env.isSecureContext
+            ? html`<div><strong>Atenção:</strong> A chamada exige HTTPS (contexto seguro) para funcionar.</div>`
+            : ''}
+          ${env.cameraPermission === 'denied' || env.microphonePermission === 'denied'
+            ? html`<div><strong>Permissão bloqueada:</strong> Libere câmera e microfone nas configurações do navegador.</div>`
+            : ''}
+        </div>
+      </div>
+    `
+  }
+
+  _renderDiagnostics() {
+    if (!this._showDiag) return ''
+    const callEl = this.renderRoot.querySelector('fzl-webrtc-call')
+    const ctrl = callEl?.controller
+    const sb = getSupabaseClient()
+    const localTracks = ctrl?.localStream?.getTracks?.().map((t) => `${t.kind}:${t.readyState}`).join(', ') || 'nenhuma'
+    const remoteTracks = ctrl?.remoteStream?.getTracks?.().map((t) => `${t.kind}:${t.readyState}`).join(', ') || 'nenhuma'
+
+    return html`
+      <section class="diag-panel" aria-label="Diagnóstico da reunião">
+        <div class="diag-header">
+          <span class="diag-title">
+            <md-icon style="font-size:18px;--md-icon-size:18px;">troubleshoot</md-icon>
+            Diagnóstico da Reunião (opcional)
+          </span>
+          <div style="display:flex;gap:6px;">
+            <md-text-button @click=${this._copyDiagLog} ?disabled=${!this._diagLogs.length}>
+              Copiar log
+            </md-text-button>
+            <md-text-button @click=${() => (this._diagLogs = [])}>
+              Limpar
+            </md-text-button>
+          </div>
+        </div>
+
+        <div class="diag-grid">
+          <div class="diag-stat">
+            <strong>Modo</strong>
+            ${sb ? 'Tempo real (Supabase)' : 'Manual (sem servidor)'}
+          </div>
+          <div class="diag-stat">
+            <strong>Navegador / Limite</strong>
+            ${this._envReport
+              ? `${this._envReport.browserName} (${getBrowserConnectionProfile(this._envReport.browserName).windowLabel})`
+              : 'detectando...'}
+          </div>
+          <div class="diag-stat">
+            <strong>ID Local / Remoto</strong>
+            ${ctrl?.localPeerId || '-'} / ${ctrl?.remotePeerId || 'aguardando'}
+          </div>
+          <div class="diag-stat">
+            <strong>Presença na Sala</strong>
+            ${this._onlinePeers.length
+              ? `${this._onlinePeers.length} (${this._onlinePeers.map((p) => p.displayName || p.peerId).join(', ')})`
+              : 'ninguém conectado ao canal'}
+          </div>
+          <div class="diag-stat">
+            <strong>Conexão / ICE</strong>
+            ${ctrl?.connectionState || 'idle'} / ${ctrl?.iceConnectionState || 'new'}
+          </div>
+          <div class="diag-stat">
+            <strong>Mídia Local / Remota</strong>
+            ${localTracks} | ${remoteTracks}
+          </div>
+        </div>
+
+        <pre class="diag-log">${this._diagLogs.length
+          ? this._diagLogs.join('\n')
+          : 'Nenhum evento registrado ainda. Clique em "Entrar na Sala" para iniciar.'}</pre>
+      </section>
+    `
+  }
+
+  render() {
+    const sb = getSupabaseClient()
+    const sbCfg = getSupabaseConfig()
+    const useRealtime = Boolean(sb && this._adapter)
+    const cleanRoom = this._roomInput.trim() || 'pesquisa-caqdas'
+    const exp = this._expirationMs()
+    const expired = this._isExpired()
+
+    return html`
+      <div class="header-row">
+        <h1>
+          <md-icon>video_call</md-icon>
+          Reunião Online &amp; Orientação
+        </h1>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${sbCfg.source !== 'env'
+            ? html`
+                <md-text-button @click=${() => (this._showSupabaseConfig = !this._showSupabaseConfig)}>
+                  <md-icon slot="icon">bolt</md-icon>
+                  ${sb ? 'Supabase ativo' : 'Configurar Supabase'}
+                </md-text-button>
+              `
+            : nothing}
+          <md-text-button @click=${() => (this._showDiag = !this._showDiag)}>
+            <md-icon slot="icon">troubleshoot</md-icon>
+            ${this._showDiag ? 'Ocultar diagnóstico' : 'Diagnóstico'}
+          </md-text-button>
+        </div>
+      </div>
+      <p class="subtitle">
+        Converse por vídeo, áudio, compartilhamento de tela e chat com seu(sua) <strong>Prof(a). Orientador(a)</strong>
+        ou co-pesquisadores para discutir o corpus, grifos e hipóteses. Compartilhe o link da sala e ambos devem clicar
+        em <strong>Entrar na Sala</strong> abaixo.
+      </p>
+
+      ${this._showSupabaseConfig && sbCfg.source !== 'env'
+        ? html`
+            <div class="supabase-box">
+              <div>
+                <strong>Sinalização em Tempo Real (Supabase Realtime):</strong> informe a URL e a chave pública
+                (<code>anon key</code>) do projeto Supabase (ou defina <code>VITE_SUPABASE_URL</code> e
+                <code>VITE_SUPABASE_ANON_KEY</code> no deploy). Sem Supabase, a chamada funciona em modo manual.
+              </div>
+              <div class="supabase-fields">
+                <md-outlined-text-field
+                  label="VITE_SUPABASE_URL"
+                  placeholder="https://seu-projeto.supabase.co"
+                  .value=${live(this._supabaseUrlInput)}
+                  @input=${(e) => (this._supabaseUrlInput = e.target.value)}
+                ></md-outlined-text-field>
+                <md-outlined-text-field
+                  label="VITE_SUPABASE_ANON_KEY"
+                  type="password"
+                  .value=${live(this._supabaseKeyInput)}
+                  @input=${(e) => (this._supabaseKeyInput = e.target.value)}
+                ></md-outlined-text-field>
+                <md-filled-button @click=${this._saveSupabaseConfig}>
+                  Salvar &amp; Ativar
+                </md-filled-button>
+              </div>
+            </div>
+          `
+        : nothing}
+
+      ${expired
+        ? html`
+            <div class="expired-card" role="alert">
+              <md-icon>link_off</md-icon>
+              <h2>Link de reunião expirado</h2>
+              <p>
+                Este convite expirou em <strong>${formatDateTime(exp)}</strong> (horário do
+                dispositivo). Crie uma nova sala ou peça um link atualizado.
+              </p>
+              <md-filled-button @click=${this._newRoom}>
+                <md-icon slot="icon">add</md-icon>
+                Criar nova sala
+              </md-filled-button>
+            </div>
+          `
+        : html`
+            ${exp !== null
+              ? html`
+                  <div class="expiry-banner">
+                    <md-icon style="font-size:18px;--md-icon-size:18px;">schedule</md-icon>
+                    <span>Convite válido até <strong>${formatDateTime(exp)}</strong>.</span>
+                  </div>
+                `
+              : ''}
+
+            <div class="room-panel">
+              <md-outlined-text-field
+                label="Código da sala"
+                .value=${live(this._roomInput)}
+                @input=${(e) => (this._roomInput = e.target.value)}
+              ></md-outlined-text-field>
+
+              <md-outlined-text-field
+                label="Seu nome"
+                .value=${live(this._displayName)}
+                @input=${(e) => (this._displayName = e.target.value)}
+              ></md-outlined-text-field>
+
+              <md-outlined-select
+                label="Validade do link"
+                .value=${live(this._ttlMinutes)}
+                @change=${(e) => (this._ttlMinutes = e.target.value)}
+              >
+                ${TTL_OPTIONS.map(
+                  (opt) => html`<md-select-option value=${opt.value}><div slot="headline">${opt.label}</div></md-select-option>`
+                )}
+              </md-outlined-select>
+
+              <div class="room-actions">
+                <md-outlined-button @click=${this._newRoom}>
+                  <md-icon slot="icon">refresh</md-icon>
+                  Nova sala
+                </md-outlined-button>
+                <md-filled-button @click=${this._copyInviteLink}>
+                  <md-icon slot="icon">share</md-icon>
+                  Copiar link de convite
+                </md-filled-button>
+              </div>
+            </div>
+
+            ${this._onlinePeers.length > 0
+              ? html`
+                  <div class="expiry-banner">
+                    <md-icon style="font-size:18px;--md-icon-size:18px;">groups</md-icon>
+                    <span>
+                      <strong>${this._onlinePeers.length}</strong>
+                      ${this._onlinePeers.length === 1 ? 'participante na sala' : 'participantes na sala'}:
+                      ${this._onlinePeers.map((p) => p.displayName || p.peerId).join(', ')}
+                    </span>
+                  </div>
+                `
+              : ''}
+
+            ${this._renderBrowserInfo()}
+
+            <fzl-webrtc-call
+              hide-signaling-picker
+              signaling-mode=${useRealtime ? 'custom' : 'manual'}
+              .signalingAdapter=${useRealtime ? this._adapter : null}
+              ice-servers=${DEFAULT_FREE_STUN_SERVERS.join(',')}
+              room-id=${cleanRoom}
+              display-name=${this._displayName.trim() || 'Pesquisador(a)'}
+              enable-chat
+              enable-screen-share
+              @fzl-webrtc-call-start=${(e) =>
+                this._appendLog(`Chamada iniciada na sala "${e.detail?.roomId}" (modo: ${e.detail?.mode})`)}
+              @fzl-webrtc-call-end=${(e) =>
+                this._appendLog(`Chamada encerrada (${e.detail?.reason || 'local'})`)}
+              @fzl-webrtc-peer-connected=${(e) =>
+                this._appendLog(`Participante conectado: ${e.detail?.peerId || 'remoto'}`)}
+              @fzl-webrtc-peer-disconnected=${(e) =>
+                this._appendLog(`Participante desconectado (${e.detail?.reason || 'desconhecido'})`)}
+              @fzl-webrtc-error=${(e) =>
+                this._appendLog(`ERRO: ${e.detail?.error?.message || JSON.stringify(e.detail)}`)}
+            ></fzl-webrtc-call>
+          `}
+
+      ${this._renderDiagnostics()}
+      ${this._toastMessage ? html`<div class="toast">${this._toastMessage}</div>` : ''}
+    `
+  }
+}
+
+customElements.define('caqdas-meeting-view', CaqdasMeetingView)
