@@ -224,7 +224,9 @@ class ResearchStorageService {
     const isPreviewable =
       file.type === 'application/pdf' ||
       String(file.type || '').startsWith('image/') ||
-      /\.(pdf|png|jpe?g|webp|gif)$/i.test(file.name || '')
+      String(file.type || '').startsWith('audio/') ||
+      String(file.type || '').startsWith('video/') ||
+      /\.(pdf|png|jpe?g|webp|gif|webm|mp3|m4a|ogg|wav|mp4)$/i.test(file.name || '')
     if (!isPreviewable) return ''
     try {
       const url = URL.createObjectURL(file)

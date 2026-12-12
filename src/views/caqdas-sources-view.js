@@ -246,6 +246,20 @@ export class CaqdasSourcesView extends LitElement {
       min-width: 0;
     }
 
+    .pending-preview.audio-preview {
+      flex: 1 1 100%;
+    }
+
+    .audio-preview-label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: #0f766e;
+      margin-bottom: 6px;
+    }
+
     .pending-preview img,
     .pending-preview video {
       display: block;
@@ -256,8 +270,69 @@ export class CaqdasSourcesView extends LitElement {
       background: #000;
     }
 
-    .pending-preview audio {
+    .pending-preview audio,
+    .saved-audio-item audio,
+    .selected-doc-audio {
+      display: block;
       width: 100%;
+      min-height: 44px;
+    }
+
+    .saved-audio-list {
+      margin-top: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 14px;
+      border-radius: 12px;
+      border: 1px solid #cce3e3;
+      background: #f4fafa;
+    }
+
+    .saved-audio-heading {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.92rem;
+      font-weight: 700;
+      color: #0f766e;
+    }
+
+    .saved-audio-item {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 12px;
+      border-radius: 10px;
+      background: #ffffff;
+      border: 1px solid #dbeaea;
+    }
+
+    .saved-audio-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 0.86rem;
+      color: #334155;
+    }
+
+    .saved-audio-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      background: #e0f2fe;
+      color: #0369a1;
+    }
+
+    .saved-audio-pill.local {
+      background: #f1f5f9;
+      color: #475569;
     }
 
     .pending-form {
@@ -981,24 +1056,116 @@ export class CaqdasSourcesView extends LitElement {
     await this._saveMediaCaptureToCorpus({ ...item.saveArgs, file, title })
   }
 
+  _isAudioDocument(doc) {
+    if (!doc) return false
+    if (doc.type === 'audio' || String(doc.mimeType || '').startsWith('audio/')) return true
+    return /\.(webm|mp3|m4a|ogg|wav)$/i.test(String(doc.extension || doc.title || ''))
+  }
+
+  _renderSavedAudioCaptures() {
+    const audioDocs = [...this.allDocuments]
+      .filter((d) => this._isAudioDocument(d))
+      .sort((a, b) => Number(b.uploadedAt || 0) - Number(a.uploadedAt || 0))
+    if (audioDocs.length === 0) return ''
+
+    return html`
+      <div class="saved-audio-list">
+        <div class="saved-audio-heading">
+          <md-icon>headphones</md-icon>
+          Áudios salvos (ouvir após salvar) — ${audioDocs.length}
+        </div>
+        ${audioDocs.map((doc) => {
+          const objectUrl = researchStorage.getFileObjectUrl(doc.id)
+          const isSynced = doc.status === 'synced' && Boolean(doc.externalViewerUrl)
+          const isSyncing = this._syncingDocIds?.has(doc.id) || doc.status === 'syncing'
+          const isDownloading = this._downloadingDocId === doc.id
+          return html`
+            <div class="saved-audio-item">
+              <div class="saved-audio-meta">
+                <strong>${doc.title}</strong>
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  <span class="saved-audio-pill ${isSynced ? '' : 'local'}">
+                    ${isSyncing
+                      ? '🔄 Sincronizando...'
+                      : isSynced
+                        ? `☁️ ${doc.storageProvider === 'onedrive' ? 'OneDrive' : 'Google Drive'}`
+                        : '💾 Salvo no dispositivo'}
+                  </span>
+                  ${isSynced
+                    ? html`
+                        <a
+                          class="btn-external-link"
+                          href=${doc.externalViewerUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <md-icon style="font-size: 16px;">open_in_new</md-icon>
+                          Abrir na nuvem ↗
+                        </a>
+                      `
+                    : ''}
+                </div>
+              </div>
+              ${objectUrl
+                ? html`<audio src=${objectUrl} controls preload="metadata" playsinline></audio>`
+                : doc.googleDriveFileId
+                  ? html`
+                      <div>
+                        <md-outlined-button
+                          ?disabled=${isDownloading}
+                          @click=${async () => {
+                            await this._ensureDocBinary(doc)
+                            this.requestUpdate()
+                          }}
+                        >
+                          <md-icon slot="icon">cloud_download</md-icon>
+                          ${isDownloading ? 'Baixando áudio...' : 'Carregar áudio da nuvem para ouvir'}
+                        </md-outlined-button>
+                      </div>
+                    `
+                  : html`<span style="font-size: 0.82rem; color: #64748b;">Arquivo de áudio indisponível neste navegador.</span>`}
+            </div>
+          `
+        })}
+      </div>
+    `
+  }
+
   _renderPendingCaptures(mediaTypes) {
     const items = this.pendingCaptures.filter((p) => mediaTypes.includes(p.saveArgs.mediaType))
     if (items.length === 0) return ''
+    const isAuthenticated = researchStorage.isCloudAuthenticated(this.currentUser)
+    const activeProvider = researchStorage.getEffectivePersistenceProvider(this.currentUser)
+    const willSyncDrive = isAuthenticated && this.cloudConfig.autoSyncToCloud && activeProvider === 'google-drive'
+    const willSyncOneDrive = isAuthenticated && this.cloudConfig.autoSyncToCloud && activeProvider === 'onedrive'
+    const saveBtnLabel = willSyncDrive
+      ? 'Salvar no Google Drive'
+      : willSyncOneDrive
+        ? 'Salvar no OneDrive'
+        : 'Salvar'
     return html`
       <div class="pending-list">
         <div class="pending-heading">
           <md-icon>drive_file_rename_outline</md-icon>
-          Nomeie ${items.length > 1 ? `os ${items.length} arquivos` : 'o arquivo'} antes de salvar no dispositivo
+          ${mediaTypes.includes('audio')
+            ? `Pré-ouça e nomeie ${items.length > 1 ? `os ${items.length} áudios` : 'o áudio'} antes de salvar`
+            : `Nomeie ${items.length > 1 ? `os ${items.length} arquivos` : 'o arquivo'} antes de salvar no dispositivo`}
         </div>
         ${items.map(
           (p) => html`
             <div class="pending-item">
-              <div class="pending-preview">
+              <div class="pending-preview ${p.saveArgs.mediaType === 'audio' ? 'audio-preview' : ''}">
                 ${p.saveArgs.mediaType === 'image'
                   ? html`<img src=${p.previewUrl} alt="Pré-visualização da captura" />`
                   : p.saveArgs.mediaType === 'video'
                     ? html`<video src=${p.previewUrl} controls></video>`
-                    : html`<audio src=${p.previewUrl} controls></audio>`}
+                    : html`
+                        <div class="audio-preview-label">
+                          <md-icon style="font-size: 18px;">headphones</md-icon>
+                          Pré-audição do áudio (antes de salvar)
+                        </div>
+                        <audio src=${p.previewUrl} controls preload="metadata" playsinline></audio>
+                      `}
               </div>
               <div class="pending-form">
                 <label class="pending-label">
@@ -1018,7 +1185,7 @@ export class CaqdasSourcesView extends LitElement {
                 </label>
                 <div class="pending-actions">
                   <md-filled-button @click=${() => void this._confirmPendingCapture(p.key)}>
-                    <md-icon slot="icon">save</md-icon>Salvar
+                    <md-icon slot="icon">save</md-icon>${saveBtnLabel}
                   </md-filled-button>
                   <md-outlined-button @click=${() => this._discardPendingCapture(p.key)}>
                     <md-icon slot="icon">delete</md-icon>Descartar
@@ -1624,6 +1791,18 @@ export class CaqdasSourcesView extends LitElement {
                         </span>
                       </div>
                       <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        ${this._isAudioDocument(this.selectedDocForReading) &&
+                        researchStorage.getFileObjectUrl(this.selectedDocForReading.id)
+                          ? html`
+                              <audio
+                                class="selected-doc-audio"
+                                src=${researchStorage.getFileObjectUrl(this.selectedDocForReading.id)}
+                                controls
+                                preload="metadata"
+                                playsinline
+                              ></audio>
+                            `
+                          : ''}
                         <button
                           type="button"
                           class="btn-local-file"
@@ -1804,6 +1983,8 @@ export class CaqdasSourcesView extends LitElement {
               ${this.captureStatus
                 ? html`<div class="capture-status">${this.captureStatus}</div>`
                 : ''}
+
+              ${this._renderSavedAudioCaptures()}
             </div>
           `
         : ''}

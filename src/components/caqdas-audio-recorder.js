@@ -400,7 +400,7 @@ export class CaqdasAudioRecorder extends LitElement {
                       <md-icon slot="icon">play_arrow</md-icon>Retomar
                     </md-outlined-button>`}
                 <md-filled-button @click=${() => this._stop({ discard: false })}>
-                  <md-icon slot="icon">stop</md-icon>Parar e salvar
+                  <md-icon slot="icon">stop</md-icon>Parar e pré-ouvir
                 </md-filled-button>
                 <md-outlined-button @click=${() => this._stop({ discard: true })}>
                   <md-icon slot="icon">delete</md-icon>Descartar
