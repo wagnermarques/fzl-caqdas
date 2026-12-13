@@ -17,6 +17,7 @@ import '../components/caqdas-audio-recorder.js'
 import '../components/caqdas-legislation-panel.js'
 import '../components/caqdas-notebook-sync-panel.js'
 import '../components/caqdas-share-document-dialog.js'
+import '../components/caqdas-audio-transcribe-dialog.js'
 import '../components/caqdas-collab-role-bar.js'
 import { canPerform, getActiveRole } from '../services/role-session-service.js'
 
@@ -527,7 +528,8 @@ export class CaqdasSourcesView extends LitElement {
     _cloudPulling: { state: true },
     _downloadingDocId: { state: true },
     _syncingDocIds: { state: true },
-    shareDialogDocId: { state: true }
+    shareDialogDocId: { state: true },
+    transcribeAudioDoc: { state: true }
   }
 
   constructor() {
@@ -558,6 +560,7 @@ export class CaqdasSourcesView extends LitElement {
     this.cloudPullStatus = ''
     this._cloudPulling = false
     this.shareDialogDocId = ''
+    this.transcribeAudioDoc = null
     this._downloadingDocId = ''
     this._autoPulledFor = ''
   }
@@ -1107,7 +1110,29 @@ export class CaqdasSourcesView extends LitElement {
                 </div>
               </div>
               ${objectUrl
-                ? html`<audio src=${objectUrl} controls preload="metadata" playsinline></audio>`
+                ? html`
+                    <audio src=${objectUrl} controls preload="metadata" playsinline></audio>
+                    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+                      <md-filled-button
+                        @click=${() => {
+                          this.transcribeAudioDoc = doc
+                        }}
+                      >
+                        <md-icon slot="icon">subtitles</md-icon>
+                        Transcrever para Google Doc
+                      </md-filled-button>
+                      ${doc.transcriptDocId
+                        ? html`
+                            <md-outlined-button
+                              @click=${() => openForReading(doc.transcriptDocId)}
+                            >
+                              <md-icon slot="icon">edit_note</md-icon>
+                              Abrir transcrição para codificar
+                            </md-outlined-button>
+                          `
+                        : ''}
+                    </div>
+                  `
                 : doc.googleDriveFileId
                   ? html`
                       <div>
@@ -1801,6 +1826,17 @@ export class CaqdasSourcesView extends LitElement {
                                 preload="metadata"
                                 playsinline
                               ></audio>
+                              <button
+                                type="button"
+                                class="btn-local-file"
+                                title="Transcrever áudio 100% no navegador (Whisper) e salvar como Google Doc"
+                                @click=${() => {
+                                  this.transcribeAudioDoc = this.selectedDocForReading
+                                }}
+                              >
+                                <md-icon style="font-size: 16px;">subtitles</md-icon>
+                                Transcrever para Google Doc
+                              </button>
                             `
                           : ''}
                         <button
@@ -2057,6 +2093,18 @@ export class CaqdasSourcesView extends LitElement {
           this.shareDialogDocId = ''
         }}
       ></caqdas-share-document-dialog>
+
+      <caqdas-audio-transcribe-dialog
+        ?open=${Boolean(this.transcribeAudioDoc)}
+        .audioDoc=${this.transcribeAudioDoc}
+        .cloudController=${this.cloudController}
+        @caqdas-transcribe-close=${() => {
+          this.transcribeAudioDoc = null
+        }}
+        @caqdas-transcript-saved=${() => {
+          this._loadDocs()
+        }}
+      ></caqdas-audio-transcribe-dialog>
     `
   }
 }
