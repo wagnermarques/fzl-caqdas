@@ -1106,8 +1106,7 @@ export class CaqdasCodingView extends LitElement {
   }
 
   _handleReaderSelectionClear() {
-    // O leitor mantém a seleção enquanto o foco está no formulário; aqui ela sumiu de fato.
-    if (this.excerptTitle.trim()) return
+    this.excerptTitle = ''
     this.selectedText = ''
     this.selectionAnchor = null
     if (this._reader) this._reader.pendingRange = null
@@ -1115,6 +1114,36 @@ export class CaqdasCodingView extends LitElement {
     if (markBar) {
       markBar.hide()
     }
+  }
+
+  _handleReaderSelectionLabelInput(e) {
+    this.excerptTitle = e.detail?.label ?? ''
+  }
+
+  _handleReaderSelectionSave(e) {
+    if (!canPerform('edit_excerpts')) {
+      e.preventDefault()
+      alert(`Seu papel ativo (${getActiveRole().label}) não permite criar ou editar grifos.`)
+      return
+    }
+    const label = String(e.detail?.label || e.detail?.title || '').trim()
+    const anchor = this.selectionAnchor || e.detail?.selection
+    if (!label || !anchor) {
+      e.preventDefault()
+      return
+    }
+    const saved = researchStorage.addQuotation(this.selectedDocId, {
+      ...anchor,
+      title: label,
+      codeId: this.selectedCodeId || null
+    })
+    if (!saved) {
+      e.preventDefault()
+      alert('Não foi possível salvar o trecho.')
+      return
+    }
+    this.activeExcerptId = saved.id
+    this._clearSelection()
   }
 
   _onBarPointerDown(e) {
@@ -1152,6 +1181,7 @@ export class CaqdasCodingView extends LitElement {
     if (action === 'clear') {
       this._clearSelection()
     } else if (action === 'note') {
+      if (this._reader?.openSelectionModal?.(this.excerptTitle)) return
       const defaultTitle = this.excerptTitle.trim() || this.selectedText.slice(0, 50).trim()
       const title = prompt('Título / Nota para este trecho:', defaultTitle)
       if (title !== null && title.trim()) {
@@ -1631,14 +1661,38 @@ export class CaqdasCodingView extends LitElement {
               .fontSize=${this.readerPrefs.fontSize}
               .readingWidth=${this.readerPrefs.readingWidth}
               .annotations=${annotations}
+              .pendingLabel=${this.excerptTitle}
               active-annotation=${this.activeExcerptId}
               @fzl-reader-selection=${this._handleReaderSelection}
               @fzl-reader-selection-discard-request=${this._handleReaderSelectionDiscardRequest}
+              @fzl-reader-selection-label-input=${this._handleReaderSelectionLabelInput}
+              @fzl-reader-selection-save=${this._handleReaderSelectionSave}
               @fzl-reader-selection-clear=${this._handleReaderSelectionClear}
               @fzl-reader-annotation-click=${this._handleAnnotationClick}
               @fzl-reader-preferences-change=${this._handleReaderPrefs}
             >
               ${this._renderEmptyReaderSlot(doc)}
+              ${this.codes.length
+                ? html`<label
+                    slot="selection-modal-extra"
+                    style="display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; font-weight: 600;"
+                  >
+                    <span>Código de Bardin (opcional)</span>
+                    <select
+                      class="selection-code-select"
+                      style="width: 100%; box-sizing: border-box; padding: 9px 12px; border-radius: 8px; border: 1px solid #cbd5e1; font: inherit; font-weight: 400;"
+                      .value=${this.selectedCodeId || ''}
+                      @change=${(e) => {
+                        this.selectedCodeId = e.target.value
+                      }}
+                    >
+                      <option value="" ?selected=${!this.selectedCodeId}>— sem código —</option>
+                      ${this.codes.map(
+                        (c) => html`<option value=${c.id} ?selected=${c.id === this.selectedCodeId}>${c.name}</option>`
+                      )}
+                    </select>
+                  </label>`
+                : ''}
               <div slot="aside" class="aside-list">
                 <div class="aside-header">
                   <h3 class="aside-title">Trechos (${excerpts.length})</h3>
@@ -1807,7 +1861,12 @@ export class CaqdasCodingView extends LitElement {
             <span class="preview">
               ${this.selectedText ? `“${this.selectedText}”` : 'Selecione um trecho no leitor com o mouse ou o teclado.'}
             </span>
-            <label class="selection-code-label">
+            <label
+              class="selection-code-label"
+              @pointerdown=${() => {
+                this._lastMarkBarInteractionAt = Date.now()
+              }}
+            >
               Código (opcional):
               <select
                 class="selection-code-select"
