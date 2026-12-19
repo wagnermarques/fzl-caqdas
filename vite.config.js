@@ -9,8 +9,6 @@ export default defineConfig(
       base: './',
       includeAssets: ['favicon.svg'],
       workbox: {
-        skipWaiting: true,
-        clientsClaim: true,
         cleanupOutdatedCaches: true,
       },
       manifest: {
