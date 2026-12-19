@@ -615,6 +615,7 @@ export class CaqdasCodingView extends LitElement {
     this.githubSyncStatus = null
     this._githubConfigured = isGithubConfigured()
     this.shareDialogOpen = false
+    this._lastMarkBarInteractionAt = 0
     this.readerController = new CaqdasDocxCodingController(this, { fontSize: 16 })
     this.cloudController = new CaqdasPersonalCloudDocsController(this)
   }
@@ -1098,6 +1099,12 @@ export class CaqdasCodingView extends LitElement {
     }
   }
 
+  _handleReaderSelectionDiscardRequest(e) {
+    if (Date.now() - this._lastMarkBarInteractionAt < 400) {
+      e.preventDefault()
+    }
+  }
+
   _handleReaderSelectionClear() {
     // O leitor mantém a seleção enquanto o foco está no formulário; aqui ela sumiu de fato.
     if (this.excerptTitle.trim()) return
@@ -1111,6 +1118,7 @@ export class CaqdasCodingView extends LitElement {
   }
 
   _onBarPointerDown(e) {
+    this._lastMarkBarInteractionAt = Date.now()
     const path = e.composedPath?.() || []
     const isDrag = path.some((el) => el.classList?.contains?.('drag-handle'))
     if (!isDrag) {
@@ -1613,6 +1621,7 @@ export class CaqdasCodingView extends LitElement {
           <div class="reader-frame">
             <fzl-document-reader
               compact
+              confirm-discard-selection
               document-title=${doc?.title || ''}
               meta=${doc?.participant || ''}
               .text=${blocks ? '' : doc?.content || ''}
@@ -1624,6 +1633,7 @@ export class CaqdasCodingView extends LitElement {
               .annotations=${annotations}
               active-annotation=${this.activeExcerptId}
               @fzl-reader-selection=${this._handleReaderSelection}
+              @fzl-reader-selection-discard-request=${this._handleReaderSelectionDiscardRequest}
               @fzl-reader-selection-clear=${this._handleReaderSelectionClear}
               @fzl-reader-annotation-click=${this._handleAnnotationClick}
               @fzl-reader-preferences-change=${this._handleReaderPrefs}
