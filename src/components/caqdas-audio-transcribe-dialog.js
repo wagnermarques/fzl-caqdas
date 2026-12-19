@@ -160,6 +160,18 @@ export class CaqdasAudioTranscribeDialog extends LitElement {
       border: 1px solid #cbd5e1;
       background: #ffffff;
       color: #0f172a;
+      max-width: 100%;
+      box-sizing: border-box;
+    }
+
+    .desktop-tip {
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1e3a8a;
+      font-size: 0.84rem;
+      line-height: 1.45;
     }
 
     .field-grid {
@@ -188,6 +200,7 @@ export class CaqdasAudioTranscribeDialog extends LitElement {
       border-radius: 10px;
       border: 1px solid #cbd5e1;
       resize: vertical;
+      background: #ffffff;
       color: #0f172a;
     }
 
@@ -425,6 +438,13 @@ export class CaqdasAudioTranscribeDialog extends LitElement {
             <button type="button" class="close-btn" ?disabled=${this.transcribing || this.saving} @click=${this._close}>
               ✕
             </button>
+          </div>
+
+          <div class="desktop-tip">
+            💻 <strong>Recomendação:</strong> para melhores resultados, maior velocidade e uso do modelo mais preciso
+            (<em>Whisper Base</em>), recomendamos realizar a transcrição automática em um
+            <strong>computador (desktop/notebook)</strong>. No celular, você pode gravar, pré-ouvir e salvar o áudio no
+            Google Drive para transcrevê-lo depois no computador.
           </div>
 
           <div class="box">

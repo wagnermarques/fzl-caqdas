@@ -9,7 +9,7 @@ export const WHISPER_TARGET_SAMPLE_RATE = 16000
 export const WHISPER_MODELS = [
   {
     id: 'Xenova/whisper-tiny',
-    label: 'Whisper Tiny — Rápido / Celular (~75 MB)',
+    label: 'Whisper Tiny — Rápido / Leve (~75 MB)',
     shortLabel: 'Whisper Tiny (local)'
   },
   {

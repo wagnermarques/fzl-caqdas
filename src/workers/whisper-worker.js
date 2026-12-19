@@ -1,6 +1,6 @@
 /**
  * Web Worker para transcrição de áudio 100% local no navegador usando Whisper
- * (@huggingface/transformers — WebAssembly / WebGPU com cache local no navegador).
+ * (@huggingface/transformers — WebAssembly q8 com cache local no navegador).
  * Nenhum áudio é enviado a servidores externos (conformidade CEP/LGPD).
  */
 import { pipeline, env } from '@huggingface/transformers'
@@ -15,13 +15,11 @@ async function getTranscriber(modelId, onProgress) {
     return transcriberCache.get(modelId)
   }
 
-  const hasWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator
+  // Usa backend WASM (q8) por padrão para máxima estabilidade entre desktop e mobile,
+  // evitando falhas de driver WebGPU (ex.: "Cannot read properties of undefined (reading 'destroy')").
   const instance = await pipeline('automatic-speech-recognition', modelId, {
-    dtype: {
-      encoder_model: hasWebGpu ? 'fp32' : 'q8',
-      decoder_model_merged: 'q8'
-    },
-    device: hasWebGpu ? 'webgpu' : 'wasm',
+    dtype: 'q8',
+    device: 'wasm',
     progress_callback: onProgress
   })
 
@@ -68,6 +66,7 @@ self.addEventListener('message', async (event) => {
       output
     })
   } catch (err) {
+    transcriberCache.delete(modelId)
     self.postMessage({
       id,
       type: 'error',
