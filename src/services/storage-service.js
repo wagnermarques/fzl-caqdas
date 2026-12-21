@@ -22,6 +22,7 @@ import {
   normalizeAuthorAttribution
 } from './share-utils.js'
 import { DEFAULT_NOTEBOOK_NAME, sanitizeNotebookName } from './notebook-utils.js'
+import { isPlausibleGoogleAccessToken, isPlausibleOAuthBearerToken } from './google-docs-utils.js'
 import {
   DEFAULT_PROJECT_ID,
   normalizeTagList,
@@ -560,10 +561,22 @@ class ResearchStorageService {
       if (raw) {
         const parsed = JSON.parse(raw)
         const normalized = { ...DEFAULT_CLOUD_CONFIG, ...parsed, googleDriveConvertToDocs: false }
+        let dirty = false
         if (normalized.homeDirName === LEGACY_HOME_DIR) {
           normalized.homeDirName = DEFAULT_HOME_DIR
           normalized.googleDriveFolderId = ''
           normalized.oneDriveFolderId = ''
+          dirty = true
+        }
+        if (normalized.googleAuthToken && !isPlausibleGoogleAccessToken(normalized.googleAuthToken)) {
+          normalized.googleAuthToken = ''
+          dirty = true
+        }
+        if (normalized.oneDriveAuthToken && !isPlausibleOAuthBearerToken(normalized.oneDriveAuthToken)) {
+          normalized.oneDriveAuthToken = ''
+          dirty = true
+        }
+        if (dirty) {
           localStorage.setItem(STORAGE_CLOUD_KEY, JSON.stringify(normalized))
         }
         return normalized
@@ -576,6 +589,12 @@ class ResearchStorageService {
 
   saveCloudSyncConfig(cfg) {
     const updated = { ...this.getCloudSyncConfig(), ...cfg, googleDriveConvertToDocs: false }
+    if (updated.googleAuthToken && !isPlausibleGoogleAccessToken(updated.googleAuthToken)) {
+      updated.googleAuthToken = ''
+    }
+    if (updated.oneDriveAuthToken && !isPlausibleOAuthBearerToken(updated.oneDriveAuthToken)) {
+      updated.oneDriveAuthToken = ''
+    }
     localStorage.setItem(STORAGE_CLOUD_KEY, JSON.stringify(updated))
     window.dispatchEvent(new CustomEvent('caqdas-cloud-sync-changed', { detail: updated }))
     return updated

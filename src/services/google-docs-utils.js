@@ -389,3 +389,23 @@ export function buildSelectableGoogleDocsList({
     return a.title.localeCompare(b.title, 'pt-BR', { sensitivity: 'base' })
   })
 }
+
+/**
+ * Verifica se uma string tem formato plausível de Access Token OAuth2 do Google (`ya29.*` ou bearer longo),
+ * impedindo que senhas preenchidas automaticamente pelo navegador (autofill) sejam salvas ou enviadas ao Google.
+ */
+export function isPlausibleGoogleAccessToken(token) {
+  const value = String(token || '').trim()
+  if (value.length < 40) return false
+  if (!/^[A-Za-z0-9._~+/-]+$/.test(value)) return false
+  return value.startsWith('ya29.') || value.length >= 80
+}
+
+/**
+ * Verifica se uma string tem formato plausível de Bearer Token OAuth2 (OneDrive / Microsoft Graph).
+ */
+export function isPlausibleOAuthBearerToken(token) {
+  const value = String(token || '').trim()
+  if (value.length < 40) return false
+  return /^[A-Za-z0-9._~+/=-]+$/.test(value)
+}

@@ -8,7 +8,9 @@ import {
   normalizePickedGoogleDriveDocs,
   extractPickerCallbackPayload,
   findNewlyAuthorizedDriveFiles,
-  buildSelectableGoogleDocsList
+  buildSelectableGoogleDocsList,
+  isPlausibleGoogleAccessToken,
+  isPlausibleOAuthBearerToken
 } from '../src/services/google-docs-utils.js'
 
 test('extractGoogleDocFileId extrai IDs de URLs Docs, Drive e IDs diretos e ignora simulados', () => {
@@ -325,4 +327,22 @@ test('findNewlyAuthorizedDriveFiles retorna apenas arquivos novos ordenando Docs
   assert.equal(newlyAuthorized[0].source, 'drive')
   assert.equal(newlyAuthorized[1].isEditable, true)
   assert.equal(newlyAuthorized[2].isEditable, false)
+})
+
+test('isPlausibleGoogleAccessToken e isPlausibleOAuthBearerToken rejeitam senhas e aceitam tokens OAuth válidos', () => {
+  const validGoogle = `ya29.${'a1B2c3D4e5F6g7H8i9J0_-.'.repeat(4)}`
+  assert.equal(isPlausibleGoogleAccessToken(validGoogle), true)
+  assert.equal(isPlausibleGoogleAccessToken('A'.repeat(96)), true)
+
+  // Senhas curtas, com caracteres especiais inválidos ou espaços
+  assert.equal(isPlausibleGoogleAccessToken(''), false)
+  assert.equal(isPlausibleGoogleAccessToken('my-password#123*'), false)
+  assert.equal(isPlausibleGoogleAccessToken('ya29.short'), false)
+  assert.equal(isPlausibleGoogleAccessToken(`${'a'.repeat(50)}#secret`), false)
+  assert.equal(isPlausibleGoogleAccessToken(`${'a'.repeat(50)} secret`), false)
+
+  // OAuth Bearer genérico (OneDrive / Graph)
+  assert.equal(isPlausibleOAuthBearerToken('eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.abcdefghijklmno_123456-7890'), true)
+  assert.equal(isPlausibleOAuthBearerToken('my-password#123*'), false)
+  assert.equal(isPlausibleOAuthBearerToken('short-token'), false)
 })

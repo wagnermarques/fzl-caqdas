@@ -702,31 +702,63 @@ export class CaqdasPersistenceConfigView extends LitElement {
             ></md-outlined-text-field>
           </div>
 
-          <div class="form-group" style="margin-top: 10px;">
-            <md-outlined-text-field
-              label="Token OAuth2 Google Drive (Opcional)"
-              supporting-text="Bearer token manual ou obtido automaticamente via GIS"
-              style="width: 100%;"
-              type="password"
-              .value=${this.cloudConfig.googleAuthToken || ''}
-              @input=${(e) => {
-                this._updateCloudConfig({ googleAuthToken: e.target.value.trim() })
-              }}
-            ></md-outlined-text-field>
-          </div>
+          <details style="margin-top: 12px; padding: 10px 12px; border: 1px dashed #cbd5e1; border-radius: 8px; background: #f8fafc;">
+            <summary style="cursor: pointer; font-size: 0.82rem; font-weight: 600; color: #475569;">
+              Avançado: Tokens OAuth2 manuais (opcional — deixe em branco ao usar login Google/Microsoft)
+            </summary>
+            <p style="font-size: 0.78rem; color: #64748b; margin: 8px 0 10px 0;">
+              Use apenas para testes técnicos com um Bearer token obtido externamente. No uso normal, clique em
+              <strong>Autorizar Google Drive</strong> no cartão ao lado.
+            </p>
 
-          <div class="form-group">
-            <md-outlined-text-field
-              label="Token OAuth2 OneDrive (Opcional)"
-              supporting-text="Bearer token Microsoft Graph ou obtido automaticamente via Entra"
-              style="width: 100%;"
-              type="password"
-              .value=${this.cloudConfig.oneDriveAuthToken || ''}
-              @input=${(e) => {
-                this._updateCloudConfig({ oneDriveAuthToken: e.target.value.trim() })
-              }}
-            ></md-outlined-text-field>
-          </div>
+            <div class="form-group">
+              <md-outlined-text-field
+                label="Token OAuth2 Google Drive (Opcional)"
+                supporting-text="Deve começar com ya29. — não insira sua senha Google"
+                style="width: 100%;"
+                type="text"
+                name="fzl-manual-gdrive-token"
+                autocomplete="off"
+                spellcheck="false"
+                data-1p-ignore="true"
+                data-lpignore="true"
+                .value=${this.cloudConfig.googleAuthToken || ''}
+                @change=${(e) => {
+                  this._updateCloudConfig({ googleAuthToken: e.target.value.trim() })
+                }}
+              ></md-outlined-text-field>
+            </div>
+
+            <div class="form-group">
+              <md-outlined-text-field
+                label="Token OAuth2 OneDrive (Opcional)"
+                supporting-text="Bearer token Microsoft Graph — não insira sua senha Microsoft"
+                style="width: 100%;"
+                type="text"
+                name="fzl-manual-onedrive-token"
+                autocomplete="off"
+                spellcheck="false"
+                data-1p-ignore="true"
+                data-lpignore="true"
+                .value=${this.cloudConfig.oneDriveAuthToken || ''}
+                @change=${(e) => {
+                  this._updateCloudConfig({ oneDriveAuthToken: e.target.value.trim() })
+                }}
+              ></md-outlined-text-field>
+            </div>
+
+            ${this.cloudConfig.googleAuthToken || this.cloudConfig.oneDriveAuthToken
+              ? html`<div style="display: flex; justify-content: flex-end; margin-top: 6px;">
+                  <md-text-button
+                    @click=${() => {
+                      this._updateCloudConfig({ googleAuthToken: '', oneDriveAuthToken: '' })
+                    }}
+                  >
+                    Limpar token manual
+                  </md-text-button>
+                </div>`
+              : ''}
+          </details>
 
           <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px;">
             <md-filled-button

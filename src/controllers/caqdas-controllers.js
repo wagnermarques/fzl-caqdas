@@ -17,7 +17,7 @@ import {
 } from '@fzl/webcomponents-lit/controllers'
 import { researchStorage } from '../services/storage-service.js'
 import { userData } from '../services/user-data-service.js'
-import { extractGoogleCloudProjectNumber } from '../services/google-docs-utils.js'
+import { extractGoogleCloudProjectNumber, isPlausibleGoogleAccessToken } from '../services/google-docs-utils.js'
 import { openGoogleDrivePicker } from '../services/google-picker-service.js'
 
 const DRIVE_SESSION_TOKEN_KEY = 'fzl-caqdas:drive-session-token'
@@ -29,6 +29,11 @@ const homeFolderInflight = new Map()
 export function clearCachedCloudTokens() {
   try {
     sessionStorage.removeItem(DRIVE_SESSION_TOKEN_KEY)
+  } catch {
+    // Ignore storage unavailability
+  }
+  try {
+    localStorage.removeItem(DRIVE_SESSION_TOKEN_KEY)
   } catch {
     // Ignore storage unavailability
   }
@@ -87,21 +92,24 @@ export class CaqdasPersonalCloudDocsController extends FzlPersonalCloudDocsContr
     if (mem && mem.expiresAt > Date.now() + 60_000) {
       return mem.token
     }
-    try {
-      const raw = sessionStorage.getItem(DRIVE_SESSION_TOKEN_KEY)
-      if (!raw) return ''
-      const parsed = JSON.parse(raw)
-      if (
-        parsed &&
-        parsed.key === cacheKey &&
-        parsed.token &&
-        Number(parsed.expiresAt || 0) > Date.now() + 60_000
-      ) {
-        this._runtimeCloudTokens.set(cacheKey, parsed)
-        return parsed.token
+    for (const store of [typeof sessionStorage !== 'undefined' ? sessionStorage : null, typeof localStorage !== 'undefined' ? localStorage : null]) {
+      if (!store) continue
+      try {
+        const raw = store.getItem(DRIVE_SESSION_TOKEN_KEY)
+        if (!raw) continue
+        const parsed = JSON.parse(raw)
+        if (
+          parsed &&
+          parsed.key === cacheKey &&
+          parsed.token &&
+          Number(parsed.expiresAt || 0) > Date.now() + 60_000
+        ) {
+          this._runtimeCloudTokens.set(cacheKey, parsed)
+          return parsed.token
+        }
+      } catch {
+        // Ignore parse errors
       }
-    } catch {
-      // Ignore parse errors
     }
     return ''
   }
@@ -118,6 +126,11 @@ export class CaqdasPersonalCloudDocsController extends FzlPersonalCloudDocsContr
     this._runtimeCloudTokens.set(cacheKey, entry)
     try {
       sessionStorage.setItem(DRIVE_SESSION_TOKEN_KEY, JSON.stringify(entry))
+    } catch {
+      // Ignore storage quota errors
+    }
+    try {
+      localStorage.setItem(DRIVE_SESSION_TOKEN_KEY, JSON.stringify(entry))
     } catch {
       // Ignore storage quota errors
     }
@@ -150,7 +163,9 @@ export class CaqdasPersonalCloudDocsController extends FzlPersonalCloudDocsContr
   }
 
   async _inspectGoogleToken(token) {
-    if (!token) return { valid: false, hasDriveScope: false, expiresIn: 0 }
+    if (!isPlausibleGoogleAccessToken(token)) {
+      return { valid: false, hasDriveScope: false, expiresIn: 0 }
+    }
     try {
       const res = await fetch(
         `https://www.googleapis.com/oauth2/v3/tokeninfo?access_token=${encodeURIComponent(token)}`
@@ -276,17 +291,30 @@ export class CaqdasPersonalCloudDocsController extends FzlPersonalCloudDocsContr
 
   async probeSessionDriveScope() {
     const cloudCfg = researchStorage.getCloudSyncConfig()
-    if (cloudCfg.googleAuthToken) return { status: 'manual-token', hasDriveScope: true }
     const appUser = authService.getCurrentUser?.()
+    const email = appUser?.email || ''
+
+    const cached = this._getSessionCachedToken('google-drive', email)
+    if (cached) return { status: 'ready', hasDriveScope: true }
+
+    if (cloudCfg.googleAuthToken && isPlausibleGoogleAccessToken(cloudCfg.googleAuthToken)) {
+      const manualToken = cloudCfg.googleAuthToken
+      if (this._driveScopeProbe.has(manualToken)) {
+        const ok = this._driveScopeProbe.get(manualToken)
+        return { status: ok ? 'manual-token' : 'needs-drive-scope', hasDriveScope: ok }
+      }
+      const info = await this._inspectGoogleToken(manualToken)
+      const ok = Boolean(info.valid && info.hasDriveScope === true)
+      this._driveScopeProbe.set(manualToken, ok)
+      return { status: ok ? 'manual-token' : 'needs-drive-scope', hasDriveScope: ok }
+    }
+
     if (!appUser) return { status: 'not-signed-in', hasDriveScope: false }
     if (appUser.provider !== 'google') return { status: 'non-google', hasDriveScope: false }
 
-    const cached = this._getSessionCachedToken('google-drive', appUser.email || '')
-    if (cached) return { status: 'ready', hasDriveScope: true }
-
     const candidate = appUser.socialAccessToken || ''
     if (!candidate) {
-      this._driveScopeProbe.set(appUser.email || '', false)
+      this._driveScopeProbe.set(email, false)
       return { status: 'needs-drive-scope', hasDriveScope: false }
     }
     if (this._driveScopeProbe.has(candidate)) {
@@ -298,7 +326,7 @@ export class CaqdasPersonalCloudDocsController extends FzlPersonalCloudDocsContr
     const ok = Boolean(info.valid && info.hasDriveScope === true)
     this._driveScopeProbe.set(candidate, ok)
     if (ok) {
-      this._saveSessionCachedToken('google-drive', appUser.email || '', candidate, info.expiresIn)
+      this._saveSessionCachedToken('google-drive', email, candidate, info.expiresIn)
       return { status: 'ready', hasDriveScope: true }
     }
     return { status: 'needs-drive-scope', hasDriveScope: false }
@@ -313,6 +341,9 @@ export class CaqdasPersonalCloudDocsController extends FzlPersonalCloudDocsContr
     if (!token) {
       throw new Error('Não foi possível obter autorização OAuth2 para o Google Drive.')
     }
+    if (researchStorage.getCloudSyncConfig().googleAuthToken) {
+      researchStorage.saveCloudSyncConfig({ googleAuthToken: '' })
+    }
     return token
   }
 
@@ -323,8 +354,10 @@ export class CaqdasPersonalCloudDocsController extends FzlPersonalCloudDocsContr
     const cloudCfg = this._syncInternalAuthConfig()
     const appUser = authService.getCurrentUser?.()
     const email = appUser?.email || ''
+    const manualToken = isPlausibleGoogleAccessToken(cloudCfg.googleAuthToken) ? cloudCfg.googleAuthToken : ''
+    const sessionToken = this._getSessionCachedToken('google-drive', email)
 
-    if (!cloudCfg.googleAuthToken && !appUser) {
+    if (!manualToken && !sessionToken && !appUser) {
       return {
         step: 'no-auth',
         hasDriveScope: false,
@@ -333,8 +366,8 @@ export class CaqdasPersonalCloudDocsController extends FzlPersonalCloudDocsContr
     }
 
     const candidateToken =
-      cloudCfg.googleAuthToken ||
-      this._getSessionCachedToken('google-drive', email) ||
+      sessionToken ||
+      manualToken ||
       (appUser?.provider === 'google' ? appUser.socialAccessToken || '' : '')
 
     if (!candidateToken) {
@@ -419,12 +452,13 @@ export class CaqdasPersonalCloudDocsController extends FzlPersonalCloudDocsContr
     const userEmail = appUser?.email || ''
 
     if (provider === 'google-drive' || provider === 'google') {
-      if (cloudCfg.googleAuthToken && !forceRefresh) return cloudCfg.googleAuthToken
+      const manualToken = isPlausibleGoogleAccessToken(cloudCfg.googleAuthToken) ? cloudCfg.googleAuthToken : ''
       if (forceRefresh) {
         this._invalidateCloudTokens('google-drive', userEmail)
       } else {
         const cached = this._getSessionCachedToken('google-drive', userEmail)
         if (cached) return cached
+        if (manualToken) return manualToken
 
         if (appUser?.provider === 'google') {
           const candidate = appUser.socialAccessToken || ''
