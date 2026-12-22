@@ -52,10 +52,20 @@ export function hasOnlyDefaultTags(tags, type = '') {
 }
 
 /**
+ * Indica se o documento já foi enviado para a nuvem (possui ID remoto real, não simulado).
+ * Documentos apenas em cache local não devem ser sincronizados em `documentos.json` / `trechos.json`.
+ */
+export function isDocumentUploaded(doc) {
+  if (!doc) return false
+  const remoteId = String(doc.googleDriveFileId || doc.remote?.fileId || '').trim()
+  return Boolean(remoteId && !/^1docs_/i.test(remoteId))
+}
+
+/**
  * Restaura metadados de documentos vindos de `documentos.json` / `trechos.json` sem
  * sobrescrever conteúdo extraído (`content`, `docxBlocks`) ou marcações locais.
  */
-export function mergeRemoteDocuments(localDocs, remoteDocsList, { formatFolder } = {}) {
+export function mergeRemoteDocuments(localDocs, remoteDocsList, { formatFolder, onlyUploaded = false } = {}) {
   const docs = Array.isArray(localDocs) ? [...localDocs] : []
   const addedDocs = []
   let added = 0
@@ -65,6 +75,8 @@ export function mergeRemoteDocuments(localDocs, remoteDocsList, { formatFolder }
     if (!raw || (!raw.id && !raw.title)) continue
 
     const remoteId = String(raw.remote?.fileId || raw.googleDriveFileId || '').trim()
+    const hasRealRemoteId = Boolean(remoteId && !/^1docs_/i.test(remoteId))
+    if (onlyUploaded && !hasRealRemoteId) continue
     const remoteUrl = String(raw.remote?.url || raw.externalViewerUrl || '').trim()
     const rawProvider = raw.remote?.provider || raw.storageProvider || ''
     const remoteProvider = rawProvider === 'onedrive' ? 'onedrive' : rawProvider ? 'google-drive' : ''
@@ -199,11 +211,17 @@ export function buildProjectSnapshotFiles({
   documents = [],
   excerpts = {},
   grafo = {},
-  author = null
+  author = null,
+  onlyUploadedDocs = false
 } = {}) {
   const now = new Date().toISOString()
   const savedBy = author ? { name: author.name || '', app: 'caqdas' } : { app: 'caqdas' }
-  const serializedDocs = (Array.isArray(documents) ? documents : []).map((d) => ({
+  const sourceDocs = onlyUploadedDocs
+    ? (Array.isArray(documents) ? documents : []).filter(isDocumentUploaded)
+    : Array.isArray(documents)
+      ? documents
+      : []
+  const serializedDocs = sourceDocs.map((d) => ({
     id: d.id,
     title: d.title || '',
     type: d.type || '',
@@ -267,7 +285,8 @@ export function applyRemoteProjectSnapshot({
   storage,
   excerptSchema = 'caqdas-trechos/v1',
   graphSchema = 'caqdas-grafo/v1',
-  labelPrefix = ''
+  labelPrefix = '',
+  onlyUploadedDocs = false
 } = {}) {
   if (remoteTrechos && remoteTrechos.schema !== excerptSchema) {
     throw new Error(`${labelPrefix}trechos.json não está no formato ${excerptSchema}.`)
@@ -317,7 +336,9 @@ export function applyRemoteProjectSnapshot({
     ...(Array.isArray(remoteDocs?.documents) ? remoteDocs.documents : []),
     ...(Array.isArray(remoteTrechos?.documents) ? remoteTrechos.documents : [])
   ]
-  const docsRes = docsList.length ? storage.importRemoteDocuments(docsList) : { added: 0, updated: 0 }
+  const docsRes = docsList.length
+    ? storage.importRemoteDocuments(docsList, { onlyUploaded: onlyUploadedDocs })
+    : { added: 0, updated: 0 }
 
   let trechosRes = { added: 0, updated: 0, removed: 0, skipped: 0, codesAdded: 0 }
   if (remoteTrechos) {

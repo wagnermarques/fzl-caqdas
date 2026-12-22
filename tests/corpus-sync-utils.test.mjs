@@ -4,6 +4,7 @@ import {
   inferExtension,
   inferDocType,
   hasOnlyDefaultTags,
+  isDocumentUploaded,
   mergeRemoteDocuments,
   mergeRemoteCodes,
   mergeRemoteCategories,
@@ -231,6 +232,56 @@ describe('corpus-sync-utils', () => {
       ['trechos', 1],
       ['grafo', 0]
     ])
+  })
+
+  it('excludes local-only (not uploaded) documents from JSON sync snapshots and ignores un-uploaded remote stubs', () => {
+    const localDoc = { id: 'doc-local-only', title: 'Rascunho Local.txt', type: 'interview', content: 'privado', quotations: [] }
+    const simulatedDoc = { id: 'doc-sim', title: 'Sim.docx', type: 'docx', googleDriveFileId: '1docs_fake_999', quotations: [] }
+    const uploadedDoc = {
+      id: 'doc-uploaded',
+      title: 'Lei 13709.txt',
+      type: 'legislation',
+      googleDriveFileId: 'drive-real-lgpd-id',
+      storageProvider: 'google-drive',
+      externalViewerUrl: 'https://drive.google.com/file/d/drive-real-lgpd-id/view',
+      quotations: []
+    }
+
+    assert.equal(isDocumentUploaded(localDoc), false)
+    assert.equal(isDocumentUploaded(simulatedDoc), false)
+    assert.equal(isDocumentUploaded(uploadedDoc), true)
+
+    const snapshot = buildProjectSnapshotFiles({
+      project: { id: 'proj-default', name: 'Pesquisa' },
+      documents: [localDoc, simulatedDoc, uploadedDoc],
+      excerpts: { schema: 'caqdas-trechos/v1', documents: [], excerpts: [] },
+      grafo: { schema: 'caqdas-grafo/v1', nodes: {}, relations: [], deleted: [] },
+      onlyUploadedDocs: true
+    })
+    assert.deepEqual(
+      snapshot.documentos.documents.map((d) => d.id),
+      ['doc-uploaded']
+    )
+
+    const merged = mergeRemoteDocuments(
+      [],
+      [
+        { id: 'doc-legacy-local', title: 'Lei nao enviada', type: 'legislation' },
+        { id: 'doc-legacy-sim', title: 'Simulado', remote: { fileId: '1docs_sim_1' } },
+        {
+          id: 'doc-uploaded',
+          title: 'Lei 13709.txt',
+          type: 'legislation',
+          remote: { provider: 'google-drive', fileId: 'drive-real-lgpd-id' }
+        }
+      ],
+      { onlyUploaded: true }
+    )
+    assert.equal(merged.added, 1)
+    assert.deepEqual(
+      merged.documents.map((d) => d.id),
+      ['doc-uploaded']
+    )
   })
 
   it('serializes and restores projects, activeProjectId, and document tags/tagsUpdatedAt', () => {

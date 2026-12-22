@@ -7,7 +7,13 @@ import {
   normalizeExcerptGraph,
   mergeExcerptGraphs
 } from './excerpt-graph-utils.js'
-import { mergeRemoteDocuments, mergeRemoteCodes, mergeRemoteCategories, mergeRemoteMemos } from './corpus-sync-utils.js'
+import {
+  isDocumentUploaded,
+  mergeRemoteDocuments,
+  mergeRemoteCodes,
+  mergeRemoteCategories,
+  mergeRemoteMemos
+} from './corpus-sync-utils.js'
 import {
   normalizeHypothesis,
   normalizeDeletedHypothesisMarks,
@@ -1237,18 +1243,32 @@ class ResearchStorageService {
   /**
    * JSON versionado com os trechos do repositório (para baixar ou enviar ao GitHub).
    * Inclui os documentos de origem e os códigos referenciados, para o arquivo se explicar sozinho.
+   * Quando `onlyUploadedDocs` é true (sincronização na nuvem/GitHub), exclui documentos apenas locais.
    */
-  exportExcerpts() {
-    const docs = this.getAllDocuments()
-    const excerpts = this.getAllExcerpts({ ignoreProjectFilter: true })
+  exportExcerpts({ onlyUploadedDocs = false } = {}) {
+    const allDocs = this.getAllDocuments()
+    const allowedDocs = onlyUploadedDocs ? allDocs.filter(isDocumentUploaded) : allDocs
+    const allowedDocIds = new Set(allowedDocs.map((d) => d.id))
+    const excerpts = this.getAllExcerpts({ ignoreProjectFilter: true }).filter(
+      (e) => !onlyUploadedDocs || allowedDocIds.has(e.docId)
+    )
+    const allowedExcerptIds = new Set(excerpts.map((e) => e.id))
     const usedDocs = new Set(excerpts.map((e) => e.docId))
     const project = this.getProject() || {}
     const graph = this.getExcerptGraph()
+    const nodes = onlyUploadedDocs
+      ? Object.fromEntries(Object.entries(graph.nodes || {}).filter(([id]) => allowedExcerptIds.has(id)))
+      : graph.nodes
+    const relations = onlyUploadedDocs
+      ? (graph.relations || []).filter(
+          (r) => allowedExcerptIds.has(r.sourceId) && allowedExcerptIds.has(r.targetId)
+        )
+      : graph.relations
     return {
       schema: EXCERPT_SCHEMA,
       exportedAt: new Date().toISOString(),
       project: { id: project.id || '', name: project.name || '' },
-      documents: docs
+      documents: allowedDocs
         .filter((d) => usedDocs.has(d.id))
         .map((d) => ({
           id: d.id,
@@ -1271,8 +1291,8 @@ class ResearchStorageService {
       excerpts,
       deleted: this.getDeletedExcerpts(),
       graph: {
-        nodes: graph.nodes,
-        relations: graph.relations,
+        nodes,
+        relations,
         deleted: graph.deletedRelations
       }
     }
@@ -1350,9 +1370,10 @@ class ResearchStorageService {
    * Restaura metadados de documentos vindos do GitHub (sem sobrescrever conteúdo local)
    * para que o corpus e suas marcações fiquem disponíveis imediatamente ao entrar em outro dispositivo.
    */
-  importRemoteDocuments(remoteDocsList) {
+  importRemoteDocuments(remoteDocsList, { onlyUploaded = false } = {}) {
     const res = mergeRemoteDocuments(this.getAllDocuments(), remoteDocsList, {
-      formatFolder: (f) => this.formatPersistenceFolder(f)
+      formatFolder: (f) => this.formatPersistenceFolder(f),
+      onlyUploaded
     })
     if (res.added > 0 || res.updated > 0) {
       this._data.documents = res.documents
@@ -1580,15 +1601,29 @@ class ResearchStorageService {
     }
   }
 
-  exportExcerptGraph() {
+  exportExcerptGraph({ onlyUploadedDocs = false } = {}) {
     const project = this.getProject() || {}
     const graph = this.getExcerptGraph()
+    let nodes = graph.nodes
+    let relations = graph.relations
+    if (onlyUploadedDocs) {
+      const uploadedDocIds = new Set(this.getAllDocuments().filter(isDocumentUploaded).map((d) => d.id))
+      const allowedExcerptIds = new Set(
+        this.getAllExcerpts({ ignoreProjectFilter: true })
+          .filter((e) => uploadedDocIds.has(e.docId))
+          .map((e) => e.id)
+      )
+      nodes = Object.fromEntries(Object.entries(graph.nodes || {}).filter(([id]) => allowedExcerptIds.has(id)))
+      relations = (graph.relations || []).filter(
+        (r) => allowedExcerptIds.has(r.sourceId) && allowedExcerptIds.has(r.targetId)
+      )
+    }
     return {
       schema: GRAPH_SCHEMA,
       exportedAt: new Date().toISOString(),
       project: { id: project.id || '', name: project.name || '' },
-      nodes: graph.nodes,
-      relations: graph.relations,
+      nodes,
+      relations,
       deleted: graph.deletedRelations
     }
   }

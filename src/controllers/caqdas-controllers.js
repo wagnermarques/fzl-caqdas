@@ -18,6 +18,7 @@ import {
 import { researchStorage } from '../services/storage-service.js'
 import { userData } from '../services/user-data-service.js'
 import { extractGoogleCloudProjectNumber, isPlausibleGoogleAccessToken } from '../services/google-docs-utils.js'
+import { hydrateLegislationDocument } from '../services/legislation-service.js'
 import { openGoogleDrivePicker } from '../services/google-picker-service.js'
 
 const DRIVE_SESSION_TOKEN_KEY = 'fzl-caqdas:drive-session-token'
@@ -823,7 +824,16 @@ export class CaqdasPersonalCloudDocsController extends FzlPersonalCloudDocsContr
         (title.includes('.') ? title.slice(title.lastIndexOf('.')) : item.type === 'docx' ? '.docx' : '.txt')
     ).toLowerCase()
     const isBinaryFormat = researchStorage.isBinaryDocumentMeta(item)
-    const text = typeof item.content === 'string' ? item.content : typeof item.textContent === 'string' ? item.textContent : ''
+    let text = typeof item.content === 'string' ? item.content : typeof item.textContent === 'string' ? item.textContent : ''
+
+    if (!isBinaryFormat && !text.trim() && (item.type === 'legislation' || item.legislation)) {
+      const hydrated = await hydrateLegislationDocument(item)
+      if (hydrated?.ok && typeof hydrated.doc?.content === 'string' && hydrated.doc.content.trim()) {
+        text = hydrated.doc.content
+      } else if (hydrated?.message) {
+        throw new Error(hydrated.message)
+      }
+    }
 
     if (isBinaryFormat || !text.trim()) {
       throw new Error(

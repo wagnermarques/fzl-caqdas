@@ -258,9 +258,10 @@ function buildFiles(author) {
     deletedHypotheses: researchStorage.getDeletedHypotheses(),
     sharePolicy: researchStorage.getSharePolicy(),
     documents: researchStorage.getAllDocuments(),
-    excerpts: researchStorage.exportExcerpts(),
-    grafo: researchStorage.exportExcerptGraph(),
-    author
+    excerpts: researchStorage.exportExcerpts({ onlyUploadedDocs: true }),
+    grafo: researchStorage.exportExcerptGraph({ onlyUploadedDocs: true }),
+    author,
+    onlyUploadedDocs: true
   })
   return {
     folder: projectFolder(project),
@@ -338,7 +339,8 @@ export async function pullFromGithub() {
       storage: researchStorage,
       excerptSchema: EXCERPT_SCHEMA,
       graphSchema: GRAPH_SCHEMA,
-      labelPrefix: `${folder}/`
+      labelPrefix: `${folder}/`,
+      onlyUploadedDocs: true
     })
   } catch (err) {
     throw new GithubError(err.message)
@@ -383,7 +385,8 @@ export async function syncWithGithub(author) {
         storage: researchStorage,
         excerptSchema: EXCERPT_SCHEMA,
         graphSchema: GRAPH_SCHEMA,
-        labelPrefix: `${folder}/`
+        labelPrefix: `${folder}/`,
+        onlyUploadedDocs: true
       })
     } catch (err) {
       throw new GithubError(err.message)
