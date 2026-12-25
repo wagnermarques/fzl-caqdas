@@ -500,6 +500,57 @@ export class CaqdasSourcesView extends LitElement {
       background: #006a6a;
       color: #fff;
     }
+
+    .tag-filter-bar {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      margin-bottom: 14px;
+      font-size: 0.84rem;
+    }
+
+    .tag-filter-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      color: #334155;
+    }
+
+    .tag-filter-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .tag-filter-chip {
+      font: inherit;
+      font-size: 0.78rem;
+      font-weight: 500;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid #bae6fd;
+      background: #fff;
+      color: #0369a1;
+      cursor: pointer;
+    }
+
+    .tag-filter-chip.active {
+      background: #0369a1;
+      border-color: #0369a1;
+      color: #fff;
+      font-weight: 600;
+    }
+
+    .tag-filter-chip .count {
+      opacity: 0.75;
+      margin-left: 3px;
+    }
   `
 
   static properties = {
@@ -509,6 +560,8 @@ export class CaqdasSourcesView extends LitElement {
     projectDocuments: { state: true },
     showAllRepositoryDocs: { state: true },
     tagFilterQuery: { state: true },
+    selectedTagFilters: { state: true },
+    tagFilterMode: { state: true },
     tagDraftByDoc: { state: true },
     tagStatusMessage: { state: true },
     _tagSyncNeedsGithub: { state: true },
@@ -540,6 +593,8 @@ export class CaqdasSourcesView extends LitElement {
     this.projectDocuments = []
     this.showAllRepositoryDocs = false
     this.tagFilterQuery = ''
+    this.selectedTagFilters = []
+    this.tagFilterMode = 'any'
     this.tagDraftByDoc = {}
     this.tagStatusMessage = ''
     this._tagSyncNeedsGithub = false
@@ -692,6 +747,111 @@ export class CaqdasSourcesView extends LitElement {
     this._loadDocs()
   }
 
+  /** Tags presentes nos documentos do escopo atual, com contagem (chave canônica → rótulo). */
+  _getScopeTagOptions() {
+    const byKey = new Map()
+    for (const doc of this.documents) {
+      const seen = new Set()
+      for (const tag of Array.isArray(doc.tags) ? doc.tags : []) {
+        const key = tagKey(tag)
+        if (!key || seen.has(key)) continue
+        seen.add(key)
+        const entry = byKey.get(key) || { key, label: String(tag).trim(), count: 0 }
+        entry.count++
+        byKey.set(key, entry)
+      }
+    }
+    // Mantém visíveis tags já selecionadas que não existem no escopo atual (para poder desmarcá-las).
+    for (const key of this.selectedTagFilters) {
+      if (!byKey.has(key)) byKey.set(key, { key, label: key, count: 0 })
+    }
+    return [...byKey.values()].sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'))
+  }
+
+  _docMatchesTagFilter(doc) {
+    if (this.selectedTagFilters.length === 0) return true
+    const docKeys = new Set((Array.isArray(doc.tags) ? doc.tags : []).map(tagKey))
+    return this.tagFilterMode === 'all'
+      ? this.selectedTagFilters.every((k) => docKeys.has(k))
+      : this.selectedTagFilters.some((k) => docKeys.has(k))
+  }
+
+  _getTagFilteredDocuments() {
+    return this.documents.filter((d) => this._docMatchesTagFilter(d))
+  }
+
+  _setTagFilters(keys, mode = this.tagFilterMode) {
+    this.selectedTagFilters = keys
+    this.tagFilterMode = mode
+    this.updateComplete.then(() => this._refreshFileManager())
+  }
+
+  _toggleTagFilter(key) {
+    const next = this.selectedTagFilters.includes(key)
+      ? this.selectedTagFilters.filter((k) => k !== key)
+      : [...this.selectedTagFilters, key]
+    this._setTagFilters(next)
+  }
+
+  _renderTagFilterBar() {
+    const options = this._getScopeTagOptions()
+    if (options.length === 0) return ''
+    const active = this.selectedTagFilters.length > 0
+    const visible = active ? this._getTagFilteredDocuments().length : this.documents.length
+    return html`
+      <div class="tag-filter-bar">
+        <div class="tag-filter-head">
+          <span>
+            <strong>🏷️ Filtrar fontes por tag</strong>
+            ${active
+              ? html` — <strong>${visible}</strong> de ${this.documents.length} fonte(s)`
+              : html` — selecione uma ou mais tags`}
+          </span>
+          <span style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+            <span style="color: #64748b;">Corresponder a:</span>
+            <button
+              type="button"
+              class="scope-btn ${this.tagFilterMode === 'any' ? 'active' : ''}"
+              title="Mostra fontes com pelo menos uma das tags selecionadas"
+              @click=${() => this._setTagFilters(this.selectedTagFilters, 'any')}
+            >
+              Qualquer tag
+            </button>
+            <button
+              type="button"
+              class="scope-btn ${this.tagFilterMode === 'all' ? 'active' : ''}"
+              title="Mostra apenas fontes que possuem todas as tags selecionadas"
+              @click=${() => this._setTagFilters(this.selectedTagFilters, 'all')}
+            >
+              Todas as tags
+            </button>
+            ${active
+              ? html`
+                  <button type="button" class="tag-mini-btn" @click=${() => this._setTagFilters([])}>
+                    Limpar filtro
+                  </button>
+                `
+              : ''}
+          </span>
+        </div>
+        <div class="tag-filter-chips">
+          ${options.map(
+            (opt) => html`
+              <button
+                type="button"
+                class="tag-filter-chip ${this.selectedTagFilters.includes(opt.key) ? 'active' : ''}"
+                aria-pressed=${this.selectedTagFilters.includes(opt.key) ? 'true' : 'false'}
+                @click=${() => this._toggleTagFilter(opt.key)}
+              >
+                #${opt.label}<span class="count">(${opt.count})</span>
+              </button>
+            `
+          )}
+        </div>
+      </div>
+    `
+  }
+
   _addTagToDoc(docId, rawTag) {
     const clean = String(rawTag ?? this.tagDraftByDoc[docId] ?? '').trim()
     if (!clean) return
@@ -797,7 +957,7 @@ export class CaqdasSourcesView extends LitElement {
   }
 
   _getManagedFiles() {
-    return this.documents.map((doc) => {
+    return this._getTagFilteredDocuments().map((doc) => {
       const ext = doc.extension || (doc.type === 'docx' ? '.docx' : doc.type === 'pdf' ? '.pdf' : '.txt')
       const cat =
         doc.type === 'pdf'
@@ -1448,6 +1608,7 @@ export class CaqdasSourcesView extends LitElement {
     const q = String(this.tagFilterQuery || '').trim().toLowerCase()
     const baseList = this.showAllRepositoryDocs ? this.allDocuments : this.projectDocuments
     const docs = baseList.filter((d) => {
+      if (!this._docMatchesTagFilter(d)) return false
       if (!q) return true
       const title = String(d.title || '').toLowerCase()
       const tagsText = (d.tags || []).join(' ').toLowerCase()
@@ -1767,6 +1928,8 @@ export class CaqdasSourcesView extends LitElement {
                   Configurar tags do projeto "${researchStorage.getProject()?.name || 'Projeto'}" →
                 </a>
               </div>
+
+              ${this._renderTagFilterBar()}
 
               <caqdas-notebook-sync-panel compact></caqdas-notebook-sync-panel>
 
